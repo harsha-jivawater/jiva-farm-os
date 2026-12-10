@@ -150,6 +150,7 @@ const fullRecordAccessRoles: Record<ModuleKey, readonly UserRole[]> = {
   ],
   "payment-links": ["Sales Head", "RSM", "Salesperson"],
   sales: ["Admin", "Management", "Sales Head", "RSM", "Salesperson", "Accounts", "Viewer"],
+  "contact-submissions": ["Admin"],
   "internal-users": ["Admin"],
   regions: ["Admin", "Management", "Sales Head"]
 };
