@@ -1,6 +1,7 @@
 "use server";
 
 import { headers } from "next/headers";
+import { resetRequestedMessage } from "@/lib/auth/messages";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { isSupabaseConfigured } from "@/lib/supabase/env";
@@ -83,6 +84,6 @@ export async function requestPasswordResetAction(formData: FormData) {
   }
 
   redirect(
-    "/login?message=If the email is active, a password reset link has been sent."
+    `/login?message=${encodeURIComponent(resetRequestedMessage)}`
   );
 }

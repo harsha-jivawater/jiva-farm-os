@@ -2034,7 +2034,7 @@ export async function createVisitReportAction(
   }
 
   revalidatePilot(pilotId);
-  redirect(errorPath);
+  redirect(`${errorPath}?saved_report=${reportId}`);
 }
 
 export async function updateVisitReportAction(
@@ -2138,7 +2138,9 @@ export async function updateVisitReportAction(
     .from("visit_reports")
     .update(payload as VisitReportUpdate)
     .eq("id", reportId)
-    .eq("pilot_id", pilotId);
+    .eq("pilot_id", pilotId)
+    .select("id")
+    .single();
 
   if (error) {
     redirectWithError(errorPath, error.message);
@@ -2188,7 +2190,7 @@ export async function updateVisitReportAction(
 
   await updatePilotFromReport(supabase, pilotId, payload, formData);
   revalidatePilot(pilotId);
-  redirect(`/pilots/${pilotId}`);
+  redirect(`/pilots/${pilotId}?saved_report=${reportId}`);
 }
 
 async function validateReportUsers(

@@ -117,6 +117,7 @@ export async function POST(request: Request) {
       contentType,
       path,
       reference: storageReferenceFromPath(path),
+      signedUrl: data.signedUrl,
       token: data.token
     },
     { headers: { "Cache-Control": "no-store" } }

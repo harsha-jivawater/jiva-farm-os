@@ -79,6 +79,7 @@ type PilotDetailPageProps = {
     planned_visit_id?: string;
     pilot_visit_id?: string;
     restored?: string;
+    saved_report?: string;
   }>;
 };
 
@@ -887,6 +888,16 @@ export default async function PilotDetailPage({
       {query.error ? (
         <div className="mt-5 rounded-md border border-red-200 bg-red-50 px-4 py-3 text-sm leading-6 text-red-700">
           {query.error}
+        </div>
+      ) : null}
+
+      {!query.error && query.saved_report && reportMap.has(query.saved_report) ? (
+        <div role="status" className="mt-5 rounded-md border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm leading-6 text-emerald-700">
+          <p className="font-semibold">Visit report saved successfully.</p>
+          <p>Your report and attached evidence are saved. You do not need to submit again.</p>
+          <Link className="font-semibold underline" href={`/pilots/${pilot.id}/reports/${query.saved_report}`}>
+            View saved report
+          </Link>
         </div>
       ) : null}
 

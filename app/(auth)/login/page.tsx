@@ -2,6 +2,9 @@ import { redirect } from "next/navigation";
 import { requestPasswordResetAction, signInAction } from "@/app/auth-actions";
 import { BrandLogo } from "@/components/brand-logo";
 import { LoginSubmitButton } from "@/components/auth/login-submit-button";
+import { PasswordInput } from "@/components/auth/password-input";
+import { ResetSubmitButton } from "@/components/auth/reset-submit-button";
+import { authErrorMessage } from "@/lib/auth/messages";
 import { isSupabaseConfigured } from "@/lib/supabase/env";
 import { createClient } from "@/lib/supabase/server";
 import { postLoginPathForUser } from "@/lib/users/default-route";
@@ -37,7 +40,7 @@ function getErrorMessage(error?: string) {
     return "Enter both email and password.";
   }
 
-  return error;
+  return authErrorMessage(error);
 }
 
 export default async function LoginPage({ searchParams }: LoginPageProps) {
@@ -85,13 +88,13 @@ export default async function LoginPage({ searchParams }: LoginPageProps) {
           ) : null}
 
           {errorMessage ? (
-            <div className="mb-4 rounded-md border border-red-200 bg-red-50 px-4 py-3 text-sm leading-6 text-red-700">
+            <div role="alert" className="mb-4 rounded-md border border-red-200 bg-red-50 px-4 py-3 text-sm leading-6 text-red-700">
               {errorMessage}
             </div>
           ) : null}
 
           {successMessage ? (
-            <div className="mb-4 rounded-md border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm leading-6 text-emerald-700">
+            <div role="status" className="mb-4 rounded-md border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm leading-6 text-emerald-700">
               {successMessage}
             </div>
           ) : null}
@@ -106,7 +109,10 @@ export default async function LoginPage({ searchParams }: LoginPageProps) {
                 Email
               </label>
               <input
-                autoComplete="email"
+                autoComplete="username"
+                autoCapitalize="none"
+                spellCheck={false}
+                required
                 className="h-11 w-full rounded-md border border-slate-300 bg-white px-3 text-sm text-slate-950 outline-none transition placeholder:text-slate-400 focus:border-brand-600 focus:ring-2 focus:ring-brand-100"
                 id="email"
                 name="email"
@@ -122,13 +128,14 @@ export default async function LoginPage({ searchParams }: LoginPageProps) {
               >
                 Password
               </label>
-              <input
+              <PasswordInput
                 autoComplete="current-password"
+                visibilityLabel="password"
                 className="h-11 w-full rounded-md border border-slate-300 bg-white px-3 text-sm text-slate-950 outline-none transition placeholder:text-slate-400 focus:border-brand-600 focus:ring-2 focus:ring-brand-100"
                 id="password"
                 name="password"
                 placeholder="Your password"
-                type="password"
+                required
               />
             </div>
 
@@ -140,6 +147,10 @@ export default async function LoginPage({ searchParams }: LoginPageProps) {
               Forgot password?
             </summary>
             <form action={requestPasswordResetAction} className="mt-4 space-y-3">
+              <p className="text-sm leading-6 text-slate-600">
+                Request a link, open the newest reset email, then enter and save a new password.
+                Opening the email link alone does not change your password.
+              </p>
               <div>
                 <label
                   className="mb-1.5 block text-sm font-medium text-slate-700"
@@ -149,6 +160,9 @@ export default async function LoginPage({ searchParams }: LoginPageProps) {
                 </label>
                 <input
                   autoComplete="email"
+                  autoCapitalize="none"
+                  spellCheck={false}
+                  required
                   className="h-11 w-full rounded-md border border-slate-300 bg-white px-3 text-sm text-slate-950 outline-none transition placeholder:text-slate-400 focus:border-brand-600 focus:ring-2 focus:ring-brand-100"
                   id="reset_email"
                   name="reset_email"
@@ -156,13 +170,7 @@ export default async function LoginPage({ searchParams }: LoginPageProps) {
                   type="email"
                 />
               </div>
-              <button
-                className="min-h-10 w-full rounded-md border border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-slate-700 shadow-sm hover:bg-slate-50 disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-slate-400"
-                disabled={!configured}
-                type="submit"
-              >
-                Send reset link
-              </button>
+              <ResetSubmitButton isConfigured={configured} />
             </form>
           </details>
 
