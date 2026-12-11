@@ -3,6 +3,8 @@
 import { useEffect, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
+import { PasswordInput } from "@/components/auth/password-input";
+import { authErrorMessage, passwordUpdatedMessage } from "@/lib/auth/messages";
 
 type PasswordFormProps = {
   mode: "change" | "reset";
@@ -92,6 +94,8 @@ export function PasswordForm({
   mustChangePassword = false
 }: PasswordFormProps) {
   const router = useRouter();
+  const [passwordValue, setPasswordValue] = useState("");
+  const [confirmationValue, setConfirmationValue] = useState("");
   const [isPending, startTransition] = useTransition();
   const [isRecoveryReady, setIsRecoveryReady] = useState(mode === "change");
   const [status, setStatus] = useState<FormStatus>({
@@ -115,14 +119,14 @@ export function PasswordForm({
       }
 
       if (errorMessage) {
-        setStatus({ type: "error", message: errorMessage });
+        setStatus({ type: "error", message: authErrorMessage(errorMessage)! });
         setIsRecoveryReady(false);
         return;
       }
 
       setStatus({
         type: "idle",
-        message: "Enter your new password to finish resetting your account."
+        message: "Your reset link is verified. Your password has not changed yet. Enter and confirm a new password below, then select Reset Password."
       });
       setIsRecoveryReady(true);
     });
@@ -153,13 +157,16 @@ export function PasswordForm({
         return;
       }
 
+      setPasswordValue("");
+      setConfirmationValue("");
+
       if (mustChangePassword || mode === "reset") {
         const { error: profileError } = await supabase.rpc(
           "mark_current_user_password_changed"
         );
 
         if (profileError) {
-          setStatus({ type: "error", message: profileError.message });
+          setStatus({ type: "error", message: "Your password was changed, but account setup could not finish. Use the new password to sign in. If access is blocked, contact Admin; do not keep resetting your password." });
           return;
         }
       }
@@ -176,7 +183,7 @@ export function PasswordForm({
 
       if (mode === "reset") {
         await supabase.auth.signOut();
-        router.replace("/login?message=Password updated. Please sign in.");
+        router.replace(`/login?message=${encodeURIComponent(passwordUpdatedMessage)}`);
         return;
       }
 
@@ -193,6 +200,7 @@ export function PasswordForm({
     <form action={handleSubmit} className="space-y-4">
       {status.message ? (
         <div
+          role={status.type === "error" ? "alert" : "status"}
           className={[
             "rounded-md border px-4 py-3 text-sm leading-6",
             status.type === "error"
@@ -213,16 +221,18 @@ export function PasswordForm({
         >
           New password
         </label>
-        <input
+        <PasswordInput
+          visibilityLabel="new password"
           autoComplete="new-password"
           className="h-11 w-full rounded-md border border-slate-300 bg-white px-3 text-sm text-slate-950 outline-none transition placeholder:text-slate-400 focus:border-brand-600 focus:ring-2 focus:ring-brand-100"
           disabled={isDisabled}
           id="new_password"
           minLength={8}
           name="new_password"
+          value={passwordValue}
+          onChange={(event) => setPasswordValue(event.target.value)}
           placeholder="At least 8 characters"
           required
-          type="password"
         />
       </div>
 
@@ -233,16 +243,18 @@ export function PasswordForm({
         >
           Confirm password
         </label>
-        <input
+        <PasswordInput
+          visibilityLabel="confirm password"
           autoComplete="new-password"
           className="h-11 w-full rounded-md border border-slate-300 bg-white px-3 text-sm text-slate-950 outline-none transition placeholder:text-slate-400 focus:border-brand-600 focus:ring-2 focus:ring-brand-100"
           disabled={isDisabled}
           id="confirm_password"
           minLength={8}
           name="confirm_password"
+          value={confirmationValue}
+          onChange={(event) => setConfirmationValue(event.target.value)}
           placeholder="Re-enter new password"
           required
-          type="password"
         />
       </div>
 
