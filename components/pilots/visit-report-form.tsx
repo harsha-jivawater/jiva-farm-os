@@ -1,6 +1,7 @@
 "use client";
 
 import { submitUploadedEvidence } from "@/lib/pilots/submit-uploaded-evidence";
+import { uploadVisitEvidence } from "@/lib/pilots/upload-evidence";
 
 import Link from "next/link";
 import { useRef, useState } from "react";
@@ -62,7 +63,7 @@ function SubmitButton({ isUploading }: { isUploading: boolean }) {
       type="submit"
     >
       <Save className="h-4 w-4" aria-hidden="true" />
-      {isUploading ? "Uploading evidence..." : pending ? "Saving..." : "Submit Visit Report"}
+      {pending ? "Saving report..." : isUploading ? "Uploading evidence..." : "Submit Visit Report"}
     </button>
   );
 }
@@ -276,6 +277,8 @@ export function VisitReportForm({
   const [reportRecordId] = useState(() => report?.id ?? crypto.randomUUID());
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [isUploading, setIsUploading] = useState(false);
+  const [uploadProgress, setUploadProgress] = useState<string | null>(null);
+  const uploadInProgressRef = useRef(false);
   const [crop, setCrop] = useState(report?.crop ?? pilot.crop ?? "");
   const [selectedPlannedVisitId, setSelectedPlannedVisitId] = useState(
     report?.planned_pilot_visit_id ?? defaultPlannedVisitId ?? ""
@@ -344,6 +347,10 @@ export function VisitReportForm({
     if (bypassDirectUploadRef.current) {
       return;
     }
+    if (uploadInProgressRef.current) {
+      event.preventDefault();
+      return;
+    }
 
     const selectedUploads = [
       { fieldName: "report_link", file: reportFileRef.current?.files?.[0] },
@@ -358,66 +365,17 @@ export function VisitReportForm({
     }
 
     event.preventDefault();
+    uploadInProgressRef.current = true;
     setUploadError(null);
     setIsUploading(true);
     const uploadedPaths: string[] = [];
 
     try {
-      const { createClient } = await import("@/lib/supabase/client");
-      const supabase = createClient();
       const uploadedReferences = new Map<string, string>();
 
       for (const { fieldName, file } of selectedUploads) {
-        const response = await fetch("/api/visit-report-uploads/upload-url", {
-          body: JSON.stringify({
-            fieldName,
-            fileName: file.name,
-            fileSize: file.size,
-            mimeType: file.type,
-            reportId: reportRecordId
-          }),
-          headers: { "Content-Type": "application/json" },
-          method: "POST"
-        });
-        const payload = (await response.json()) as {
-          contentType?: string;
-          error?: string;
-          path?: string;
-          reference?: string;
-          token?: string;
-        };
-
-        if (
-          !response.ok ||
-          !payload.path ||
-          !payload.reference ||
-          !payload.token
-        ) {
-          throw new Error(
-            payload.error ?? `The ${file.name} upload could not be started.`
-          );
-        }
-
-        const uploadContentType =
-          payload.contentType || file.type || "application/octet-stream";
-        const uploadBody =
-          file.type === uploadContentType
-            ? file
-            : new File([file], file.name, {
-                lastModified: file.lastModified,
-                type: uploadContentType
-              });
-        const { error } = await supabase.storage
-          .from("app-uploads")
-          .uploadToSignedUrl(payload.path, payload.token, uploadBody, {
-            contentType: uploadContentType,
-            upsert: false
-          });
-
-        if (error) {
-          throw error;
-        }
-
+        setUploadProgress(`Uploading file ${uploadedPaths.length + 1} of ${selectedUploads.length}: ${file.name}`);
+        const payload = await uploadVisitEvidence(reportRecordId, fieldName, file);
         uploadedPaths.push(payload.path);
         uploadedReferences.set(fieldName, payload.reference);
       }
@@ -427,6 +385,8 @@ export function VisitReportForm({
         throw new Error("The visit report form is no longer available.");
       }
 
+      setIsUploading(false);
+      setUploadProgress(null);
       submitUploadedEvidence(
         form,
         uploadedReferences,
@@ -438,6 +398,8 @@ export function VisitReportForm({
         error instanceof Error ? error.message : "Evidence files could not be uploaded."
       );
       setIsUploading(false);
+      setUploadProgress(null);
+      uploadInProgressRef.current = false;
       if (uploadedPaths.length > 0) {
         // Cleanup is best-effort and must never leave the form disabled.
         try {
@@ -477,6 +439,9 @@ export function VisitReportForm({
         <div className="rounded-md border border-red-200 bg-red-50 px-4 py-3 text-sm leading-6 text-red-700">
           {uploadError}
         </div>
+      ) : null}
+      {uploadProgress ? (
+        <p role="status" className="break-words text-sm text-slate-700">{uploadProgress}</p>
       ) : null}
       {legacyNarrativeFields.map(({ key }) => (
         <input
