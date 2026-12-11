@@ -435,14 +435,6 @@ export function VisitReportForm({
         value={report?.reviewed_date ?? ""}
       />
       <input name="report_title" type="hidden" value={generatedReportTitle} />
-      {uploadError ? (
-        <div className="rounded-md border border-red-200 bg-red-50 px-4 py-3 text-sm leading-6 text-red-700">
-          {uploadError}
-        </div>
-      ) : null}
-      {uploadProgress ? (
-        <p role="status" className="break-words text-sm text-slate-700">{uploadProgress}</p>
-      ) : null}
       {legacyNarrativeFields.map(({ key }) => (
         <input
           key={key}
@@ -766,6 +758,14 @@ export function VisitReportForm({
         </div>
       ) : null}
 
+      {uploadError ? (
+        <div role="alert" className="rounded-md border border-red-200 bg-red-50 px-4 py-3 text-sm leading-6 text-red-700">
+          {uploadError}
+        </div>
+      ) : null}
+      {uploadProgress ? (
+        <p role="status" className="break-words text-sm text-slate-700">{uploadProgress}</p>
+      ) : null}
       <div className="flex flex-col-reverse gap-3 sm:flex-row sm:items-center sm:justify-end">
         {cancelHref ? (
           <Link
