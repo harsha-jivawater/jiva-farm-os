@@ -11,6 +11,7 @@ import {
   KeyRound,
   Library,
   Link2,
+  Mail,
   Palette,
   ShieldAlert,
   Stethoscope,
@@ -203,6 +204,12 @@ export const navigationGroups: readonly NavigationGroup[] = [
         href: "/regions",
         module: "regions",
         icon: Building2
+      },
+      {
+        label: "Contact Submissions",
+        href: "/contact-submissions",
+        module: "contact-submissions",
+        icon: Mail
       },
       {
         label: "Internal Users",
