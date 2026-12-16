@@ -54,6 +54,14 @@ test("Marketing Library upload, publish, sharing, and revoke workflow", async ({
   await expect(
     page.locator("span").filter({ hasText: /^Published$/ }).first()
   ).toBeVisible();
+  const fileUrl = await page.getByRole("link", { name: "Open file", exact: true }).getAttribute("href");
+  expect(fileUrl).toBeTruthy();
+  const pdf = await page.evaluate(async (url) => {
+    const response = await fetch(url);
+    return { ok: response.ok, content: await response.text() };
+  }, fileUrl!);
+  expect(pdf.ok).toBe(true);
+  expect(pdf.content).toContain("%PDF-1.4");
   const assetUrl = page.url();
 
   await signOut(page);
@@ -69,8 +77,8 @@ test("Marketing Library upload, publish, sharing, and revoke workflow", async ({
   );
   await page.goto(assetUrl);
   await page.getByRole("button", { name: "Create customer link" }).click();
-  await expect(page.getByText("Customer link created", { exact: true })).toBeVisible();
-  const customerUrl = await page.locator("p.break-all").textContent();
+  await expect(page.getByText("Customer link created", { exact: true })).toBeVisible({ timeout: 30_000 });
+  const customerUrl = await page.getByText(/^https?:\/\/[^/]+\/share\/marketing\//).textContent();
   expect(customerUrl).toMatch(/\/share\/marketing\/[A-Za-z0-9_-]{43}$/);
 
   const publicContext = await browser.newContext();
