@@ -79,7 +79,17 @@ test("Marketing Library upload, publish, sharing, and revoke workflow", async ({
   await expect(
     publicPage.getByRole("heading", { name: assetTitle })
   ).toBeVisible();
-  await expect(publicPage.getByRole("link", { name: "Open material" })).toBeVisible();
+  const openMaterial = publicPage.getByRole("link", { name: "Open material" });
+  await expect(openMaterial).toBeVisible();
+  const signedUrl = await openMaterial.getAttribute("href");
+  expect(signedUrl).toBeTruthy();
+  // Fetch from the browser so this also exercises the page's connect-src policy.
+  const pdf = await publicPage.evaluate(async (url) => {
+    const response = await fetch(url);
+    return { ok: response.ok, content: await response.text() };
+  }, signedUrl!);
+  expect(pdf.ok).toBe(true);
+  expect(pdf.content).toContain("%PDF-1.4");
 
   await page.getByRole("button", { name: "Revoke" }).click();
   await expect(page.getByText("Revoked", { exact: true })).toBeVisible();
