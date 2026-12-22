@@ -141,6 +141,34 @@ describe("operational page query scheduling", () => {
       expect(metrics).toContainEqual(expect.objectContaining({ label: "No Open Planned Visits", value: "1" }));
     }
   });
+
+  it("shows the exact pilots counted in each monitoring coverage disclosure", async () => {
+    const pilots = ["open", "completed", "never", "closed"].map((id) => ({
+      ...pilot, id, pilot_code: id, pilot_status: id === "closed" ? "Closed - Successful" : pilot.pilot_status
+    }));
+    const visits = ["open", "completed", "closed"].map((id) => ({
+      id, pilot_id: id, deleted_at: null, planned_visit_date: "2099-01-01",
+      planned_visit_status: id === "completed" ? "Completed" : "Planned",
+      linked_visit_report_id: id === "completed" ? "report" : null
+    }));
+    mockQueries((query) => ok(query.table === "pilots" ? pilots :
+      query.table === "planned_pilot_visits" ? visits : []));
+
+    const page = await PilotMonitoringPage();
+    for (const [label, id] of [
+      ["Open planned visits", "open"],
+      ["Plan exists, no open visits", "completed"],
+      ["Never planned", "never"]
+    ]) {
+      const disclosure = elements(page).find((props) => props["aria-label"] === label);
+      expect(disclosure).toBeDefined();
+      const children = Children.toArray(disclosure?.children as ReactNode);
+      expect(textContent(children[0]).replace(/\s+/g, " ")).toBe(`${label} 1`);
+      expect(elements(children[1]).flatMap((props) => props.href ? [props.href] : []))
+        .toEqual([`/pilots/${id}#monitoring-plan`]);
+    }
+  });
+
 });
 
 describe("dispatch option behavior", () => {
