@@ -87,3 +87,29 @@ test("Marketing Library upload, publish, sharing, and revoke workflow", async ({
   await expect(publicPage.getByText("This page could not be found.")).toBeVisible();
   await publicContext.close();
 });
+
+test("Designer submits a physical Research Document with a PDF", async ({ page }) => {
+  const email = process.env.E2E_DESIGNER_EMAIL;
+  test.skip(!email, "Requires a seeded Designer in local Supabase.");
+  await login(page, email!);
+  await page.goto("/marketing-library/new");
+  await page.getByLabel("Audience").selectOption("Farmers");
+  await page.getByLabel("Sector").selectOption("Agriculture");
+  await page.getByRole("checkbox", { name: "Tomato" }).check();
+  await page.getByLabel("Language").selectOption("English");
+  await page.getByLabel("Title").fill(`Designer PDF test ${Date.now()}`);
+  await page.getByLabel("Asset type").selectOption("Research Document");
+  await page.getByLabel("Delivery format").selectOption("Physical");
+  await page.locator('input[type="file"]').setInputFiles({
+    buffer: Buffer.from("%PDF-1.4\n% Designer upload test\n"),
+    mimeType: "application/pdf",
+    name: "designer-research.pdf"
+  });
+  await page.getByRole("button", { name: "Submit for review" }).click();
+  await expect(page).toHaveURL(/\/marketing-library\/[0-9a-f-]+$/i, { timeout: 25_000 });
+  await expect(page.getByText("Pending Review", { exact: true }).first()).toBeVisible();
+  const url = await page.getByRole("link", { name: "Open file", exact: true }).getAttribute("href");
+  const download = await page.request.get(url!);
+  expect(download.ok()).toBe(true);
+  expect(await download.text()).toContain("Designer upload test");
+});
