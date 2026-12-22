@@ -1514,12 +1514,11 @@ export default async function PilotDetailPage({
                   </td>
                   <td className="px-4 py-3 text-slate-700">
                     {report.report_summary}
-                    <p className="mt-2">
-                      <FileLink
-                        href={reportUrls.get(report.id)}
-                        label="View report"
-                      />
-                    </p>
+                    {report.report_link ? (
+                      <p className="mt-2">
+                        <FileLink href={reportUrls.get(report.id)} label="Open attached document" />
+                      </p>
+                    ) : null}
                   </td>
                   <td className="px-4 py-3">
                     <div className="flex items-center gap-2">
@@ -1531,6 +1530,7 @@ export default async function PilotDetailPage({
                           title="View report"
                         >
                           <Eye className="h-4 w-4" aria-hidden="true" />
+                          View report
                         </Link>
                       ) : null}
                       {canWrite ? (
@@ -1688,12 +1688,11 @@ export default async function PilotDetailPage({
                         label="View data sheet"
                       />
                     ) : null}
-                    {report?.report_link ? (
-                      <FileLink
-                        href={reportUrls.get(report.id)}
-                        label="Open report"
-                      />
-                    ) : canWrite && visit.visit_report_required ? (
+                    {report && canViewReports ? (
+                      <Link className="font-semibold text-brand-700 underline" href={`/pilots/${pilot.id}/reports/${report.id}`}>
+                        View report
+                      </Link>
+                    ) : !report && canWrite && visit.visit_report_required ? (
                       <Link
                         className="inline-flex min-h-10 items-center justify-center rounded-md bg-brand-600 px-3 py-2 text-sm font-semibold text-white shadow-sm hover:bg-brand-700"
                         href={`/pilots/${pilot.id}?pilot_visit_id=${visit.id}#add-visit-report`}
@@ -1789,12 +1788,11 @@ export default async function PilotDetailPage({
                             : "Not required"}
                       </td>
                       <td className="px-4 py-3 text-slate-700">
-                        {report?.report_link ? (
-                          <FileLink
-                            href={reportUrls.get(report.id)}
-                            label="Open report"
-                          />
-                        ) : canWrite && visit.visit_report_required ? (
+                        {report && canViewReports ? (
+                          <Link className="font-semibold text-brand-700 underline" href={`/pilots/${pilot.id}/reports/${report.id}`}>
+                            View report
+                          </Link>
+                        ) : !report && canWrite && visit.visit_report_required ? (
                           <Link
                             className="font-semibold text-brand-700 hover:text-brand-800"
                             href={`/pilots/${pilot.id}?pilot_visit_id=${visit.id}#add-visit-report`}
