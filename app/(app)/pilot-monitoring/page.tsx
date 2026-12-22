@@ -493,16 +493,18 @@ export default async function PilotMonitoringPage() {
       activePilotMap.has(report.pilot_id) &&
       report.report_date >= reportMonthStart
   );
-  const coverage = { open: 0, noOpen: 0, neverPlanned: 0 };
+  const coverage: Record<ReturnType<typeof monitoringCategory>, Pilot[]> = {
+    open: [], noOpen: [], neverPlanned: []
+  };
   for (const pilot of activePilots) {
-    coverage[monitoringCategory(plannedVisitsByPilot.get(pilot.id) ?? [])]++;
+    coverage[monitoringCategory(plannedVisitsByPilot.get(pilot.id) ?? [])].push(pilot);
   }
   const dispatchedWithoutPlan = activePilots.filter((pilot) => {
     const dispatches = dispatchesByPilot.get(pilot.id) ?? [];
     return dispatches.length > 0 && (plannedVisitsByPilot.get(pilot.id) ?? []).length === 0;
   });
   const monitoringCoverage = formatPercent(
-    coverage.open,
+    coverage.open.length,
     activePilots.length
   );
 
@@ -600,10 +602,10 @@ export default async function PilotMonitoringPage() {
     {
       href: "/pilots?card_filter=monitoring_no_active_plan",
       label: "No Open Planned Visits",
-      value: numberValue((coverage.noOpen + coverage.neverPlanned)),
+      value: numberValue((coverage.noOpen.length + coverage.neverPlanned.length)),
       helper: "Active pilots with no open planned visit.",
       icon: Route,
-      tone: (coverage.noOpen + coverage.neverPlanned) ? "danger" : "success"
+      tone: (coverage.noOpen.length + coverage.neverPlanned.length) ? "danger" : "success"
     },
     {
       href: "/pilots?card_filter=monitoring_overdue_visits",
@@ -687,24 +689,38 @@ export default async function PilotMonitoringPage() {
                 {monitoringCoverage}
               </p>
               <p className="mt-1 text-sm text-slate-600">
-                {numberValue(coverage.open)} of{" "}
+                {numberValue(coverage.open.length)} of{" "}
                 {numberValue(activePilots.length)} active pilots have an open
                 planned visit.
               </p>
             </div>
           </div>
-          <dl className="mt-4 grid gap-3 sm:grid-cols-3">
-            {[
+          <div className="mt-4 grid items-start gap-3 sm:grid-cols-3">
+            {([
               ["Open planned visits", coverage.open],
               ["Plan exists, no open visits", coverage.noOpen],
               ["Never planned", coverage.neverPlanned]
-            ].map(([label, count]) => (
-              <div key={label} className="rounded-md bg-slate-50 p-3">
-                <dt className="text-sm font-medium text-slate-600">{label}</dt>
-                <dd className="mt-1 text-xl font-semibold text-slate-950">{count}</dd>
-              </div>
+            ] as const).map(([label, categoryPilots]) => (
+              <details key={label} aria-label={label} className="rounded-md bg-slate-50">
+                <summary className="cursor-pointer rounded-md p-3 text-sm font-medium text-brand-700 focus-visible:outline focus-visible:outline-2">
+                  {label} <strong className="ml-1 text-slate-950">{numberValue(categoryPilots.length)}</strong>
+                </summary>
+                {categoryPilots.length ? (
+                  <ul className="space-y-2 px-3 pb-3 text-sm">
+                    {categoryPilots.map((pilot) => (
+                      <li key={pilot.id}>
+                        <Link className="text-brand-700 underline" href={`/pilots/${pilot.id}#monitoring-plan`}>
+                          {pilot.pilot_code} · {pilot.pilot_name}
+                        </Link>
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <p className="px-3 pb-3 text-sm text-slate-600">No pilots in this category.</p>
+                )}
+              </details>
             ))}
-          </dl>
+          </div>
           <p className="mt-4 text-sm text-slate-600">
             {numberValue(reportsThisMonth.length)} reports this month · {numberValue(pilotDispatches.length)} pilot dispatches
           </p>
