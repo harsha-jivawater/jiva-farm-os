@@ -138,7 +138,7 @@ describe("operational page query scheduling", () => {
       const page = await rendering;
       const metrics = elements(page).flatMap((props) => props.metric ? [props.metric] : []);
       expect(metrics).toContainEqual(expect.objectContaining({ label: "Active Pilots", value: "1" }));
-      expect(metrics).toContainEqual(expect.objectContaining({ label: "No Active Plan", value: "1" }));
+      expect(metrics).toContainEqual(expect.objectContaining({ label: "No Open Planned Visits", value: "1" }));
     }
   });
 });
