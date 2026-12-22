@@ -54,7 +54,7 @@ describe("authentication input safety", () => {
 describe("shared workflow utilities", () => {
   it.each([
     ["monitoring_active_pilots", "Active Pilots", false],
-    ["monitoring_no_active_plan", "No Active Plan", true],
+    ["monitoring_no_active_plan", "No Open Planned Visits", true],
     ["monitoring_overdue_visits", "Overdue Visits", true],
     ["monitoring_due_in_7_days", "Due in 7 Days", true],
     ["monitoring_reports_for_review", "Reports for Review", true],

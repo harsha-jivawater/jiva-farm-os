@@ -1,3 +1,4 @@
+import { activePlannedVisits, monitoringCategory } from "@/lib/pilots/monitoring-coverage";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import {
@@ -147,25 +148,8 @@ const inactivePilotStatuses = new Set([
   "Cancelled"
 ]);
 
-const activePlannedVisitStatuses = new Set([
-  "Planned",
-  "Assigned",
-  "Due",
-  "In Progress",
-  "Rescheduled"
-]);
-
 function isActivePilot(pilot: Pilot) {
   return !pilot.deleted_at && !inactivePilotStatuses.has(pilot.pilot_status);
-}
-
-function activePlannedVisits(visits: PlannedPilotVisit[]) {
-  return visits.filter(
-    (visit) =>
-      !visit.deleted_at &&
-      !visit.linked_visit_report_id &&
-      activePlannedVisitStatuses.has(visit.planned_visit_status)
-  );
 }
 
 function groupByPilotId<T extends { pilot_id: string | null }>(rows: T[]) {
@@ -509,22 +493,16 @@ export default async function PilotMonitoringPage() {
       activePilotMap.has(report.pilot_id) &&
       report.report_date >= reportMonthStart
   );
-  const activePilotsWithActivePlan = activePilots.filter((pilot) =>
-    activePlannedVisits(plannedVisitsByPilot.get(pilot.id) ?? []).length > 0
-  );
-  const activePilotsWithoutActivePlan = activePilots.filter(
-    (pilot) =>
-      activePlannedVisits(plannedVisitsByPilot.get(pilot.id) ?? []).length === 0
-  );
-  const activePilotsNeverPlanned = activePilots.filter(
-    (pilot) => (plannedVisitsByPilot.get(pilot.id) ?? []).length === 0
-  );
+  const coverage = { open: 0, noOpen: 0, neverPlanned: 0 };
+  for (const pilot of activePilots) {
+    coverage[monitoringCategory(plannedVisitsByPilot.get(pilot.id) ?? [])]++;
+  }
   const dispatchedWithoutPlan = activePilots.filter((pilot) => {
     const dispatches = dispatchesByPilot.get(pilot.id) ?? [];
     return dispatches.length > 0 && (plannedVisitsByPilot.get(pilot.id) ?? []).length === 0;
   });
   const monitoringCoverage = formatPercent(
-    activePilotsWithActivePlan.length,
+    coverage.open,
     activePilots.length
   );
 
@@ -558,7 +536,7 @@ export default async function PilotMonitoringPage() {
       attentionIssues.push({
         id: `no-active-plan-${pilot.id}`,
         pilot,
-        title: pilotVisits.length ? "No active monitoring plan" : "No monitoring plan",
+        title: pilotVisits.length ? "No open planned visits" : "No monitoring plan",
         detail: pilotDispatchCount
           ? `${pilotDispatchCount} pilot dispatch${pilotDispatchCount === 1 ? "" : "es"} linked`
           : "Add the next planned visit for field accountability.",
@@ -621,11 +599,11 @@ export default async function PilotMonitoringPage() {
     },
     {
       href: "/pilots?card_filter=monitoring_no_active_plan",
-      label: "No Active Plan",
-      value: numberValue(activePilotsWithoutActivePlan.length),
+      label: "No Open Planned Visits",
+      value: numberValue((coverage.noOpen + coverage.neverPlanned)),
       helper: "Active pilots with no open planned visit.",
       icon: Route,
-      tone: activePilotsWithoutActivePlan.length ? "danger" : "success"
+      tone: (coverage.noOpen + coverage.neverPlanned) ? "danger" : "success"
     },
     {
       href: "/pilots?card_filter=monitoring_overdue_visits",
@@ -709,38 +687,27 @@ export default async function PilotMonitoringPage() {
                 {monitoringCoverage}
               </p>
               <p className="mt-1 text-sm text-slate-600">
-                {numberValue(activePilotsWithActivePlan.length)} of{" "}
-                {numberValue(activePilots.length)} active pilots have an active
-                monitoring plan.
+                {numberValue(coverage.open)} of{" "}
+                {numberValue(activePilots.length)} active pilots have an open
+                planned visit.
               </p>
             </div>
-            <div className="grid gap-3 sm:grid-cols-3">
-              <div>
-                <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">
-                  Never planned
-                </p>
-                <p className="mt-1 text-xl font-semibold text-slate-950">
-                  {numberValue(activePilotsNeverPlanned.length)}
-                </p>
-              </div>
-              <div>
-                <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">
-                  Reports this month
-                </p>
-                <p className="mt-1 text-xl font-semibold text-slate-950">
-                  {numberValue(reportsThisMonth.length)}
-                </p>
-              </div>
-              <div>
-                <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">
-                  Pilot dispatches
-                </p>
-                <p className="mt-1 text-xl font-semibold text-slate-950">
-                  {numberValue(pilotDispatches.length)}
-                </p>
-              </div>
-            </div>
           </div>
+          <dl className="mt-4 grid gap-3 sm:grid-cols-3">
+            {[
+              ["Open planned visits", coverage.open],
+              ["Plan exists, no open visits", coverage.noOpen],
+              ["Never planned", coverage.neverPlanned]
+            ].map(([label, count]) => (
+              <div key={label} className="rounded-md bg-slate-50 p-3">
+                <dt className="text-sm font-medium text-slate-600">{label}</dt>
+                <dd className="mt-1 text-xl font-semibold text-slate-950">{count}</dd>
+              </div>
+            ))}
+          </dl>
+          <p className="mt-4 text-sm text-slate-600">
+            {numberValue(reportsThisMonth.length)} reports this month · {numberValue(pilotDispatches.length)} pilot dispatches
+          </p>
           <div className="mt-4 h-3 overflow-hidden rounded-full bg-slate-100">
             <div
               className="h-full rounded-full bg-brand-600"
