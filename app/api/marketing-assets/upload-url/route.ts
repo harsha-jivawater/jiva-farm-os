@@ -93,7 +93,7 @@ export async function POST(request: Request) {
     .from(MARKETING_ASSET_BUCKET)
     .createSignedUploadUrl(path, { upsert: false });
 
-  if (error || !data?.token) {
+  if (error || !data?.signedUrl) {
     return NextResponse.json(
       { error: error?.message ?? "The secure upload could not be started." },
       { status: 400 }
@@ -104,7 +104,7 @@ export async function POST(request: Request) {
     {
       contentType,
       path,
-      token: data.token
+      signedUrl: data.signedUrl
     },
     { headers: { "Cache-Control": "no-store" } }
   );
