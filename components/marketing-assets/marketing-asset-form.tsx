@@ -1,6 +1,8 @@
 "use client";
 
 import Link from "next/link";
+import { withUploadDeadline } from "@/lib/pilots/upload-evidence";
+
 import { useRef, useState } from "react";
 import { useFormStatus } from "react-dom";
 import { ArrowLeft, LinkIcon, Save, UploadCloud } from "lucide-react";
@@ -164,47 +166,33 @@ export function MarketingAssetForm({
     try {
       const assetId = asset?.id ?? crypto.randomUUID();
       const versionId = crypto.randomUUID();
-      const response = await fetch("/api/marketing-assets/upload-url", {
-        body: JSON.stringify({
-          assetId,
-          fileName: file.name,
-          fileSize: file.size,
-          mimeType: file.type,
-          versionId
-        }),
-        headers: { "Content-Type": "application/json" },
-        method: "POST"
-      });
-      const payload = (await response.json()) as {
-        contentType?: string;
-        error?: string;
-        path?: string;
-        token?: string;
-      };
-
-      if (!response.ok || !payload.path || !payload.token) {
-        throw new Error(payload.error ?? "The secure upload could not be started.");
-      }
-
-      const { createClient } = await import("@/lib/supabase/client");
-      const supabase = createClient();
-      const uploadContentType =
-        payload.contentType || file.type || "application/octet-stream";
-      const uploadBody =
-        file.type === uploadContentType
-          ? file
-          : new File([file], file.name, {
-              lastModified: file.lastModified,
-              type: uploadContentType
-            });
-      const { error: storageError } = await supabase.storage
-        .from("marketing-assets")
-        .uploadToSignedUrl(payload.path, payload.token, uploadBody, {
-          contentType: uploadContentType,
-          upsert: false
+      const payload = await withUploadDeadline(async (signal) => {
+        const response = await fetch("/api/marketing-assets/upload-url", {
+          body: JSON.stringify({ assetId, fileName: file.name, fileSize: file.size, mimeType: file.type, versionId }),
+          headers: { "Content-Type": "application/json" },
+          method: "POST",
+          signal
         });
+        const data = await response.json().catch(() => null) as {
+          contentType?: string; error?: string; path?: string; signedUrl?: string;
+        } | null;
+        if (response.status === 401) {
+          throw new Error("Your session expired. Sign in in another tab, then retry here.");
+        }
+        if (!response.ok || !data?.path || !data.signedUrl) {
+          throw new Error(data?.error ?? "Could not start the upload. Please try again.");
+        }
+        return { ...data, path: data.path, signedUrl: data.signedUrl };
+      }, 30_000, "Starting the upload took too long. Please try again.");
 
-      if (storageError) throw storageError;
+      const uploadContentType = payload.contentType || file.type || "application/octet-stream";
+      await withUploadDeadline(async (signal) => {
+        const body = new FormData();
+        body.append("cacheControl", "3600");
+        body.append("", new File([file], file.name, { type: uploadContentType }));
+        const response = await fetch(payload.signedUrl, { method: "PUT", body, signal });
+        if (!response.ok) throw new Error("Could not upload the file. Check your connection and try again.");
+      }, 180_000, "Uploading the file took too long. Check your connection and try again.");
 
       const form = formRef.current;
       if (!form) throw new Error("The form is no longer available.");
