@@ -77,7 +77,7 @@ export const pilotCardFilterOptions = [
   },
   { value: "planned_visits_completed", label: "Planned Visits Completed" },
   { value: "monitoring_active_pilots", label: "Active Pilots" },
-  { value: "monitoring_no_active_plan", label: "No Active Plan" },
+  { value: "monitoring_no_active_plan", label: "No Open Planned Visits" },
   { value: "monitoring_overdue_visits", label: "Overdue Visits" },
   { value: "monitoring_due_in_7_days", label: "Due in 7 Days" },
   { value: "monitoring_reports_for_review", label: "Reports for Review" },
