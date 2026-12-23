@@ -35,6 +35,7 @@ type VisitReportFormProps = {
   action: (formData: FormData) => void | Promise<void>;
   cancelHref?: string;
   compact?: boolean;
+  reviewFinalReport?: boolean;
   defaultPlannedVisitId?: string | null;
   defaultPilotVisitId?: string | null;
   currentUser: UserOption;
@@ -266,6 +267,7 @@ export function VisitReportForm({
   pilot,
   plannedVisits = [],
   report,
+  reviewFinalReport = false,
   users,
   visits
 }: VisitReportFormProps) {
@@ -284,7 +286,7 @@ export function VisitReportForm({
     report?.planned_pilot_visit_id ?? defaultPlannedVisitId ?? ""
   );
   const [reportType, setReportType] = useState(
-    report?.report_type ?? defaultReportType
+    report?.report_type ?? (reviewFinalReport ? "Final Pilot Report" : defaultReportType)
   );
   const canApproveFinalPilotReport = hasAnyRole(currentUser, [
     "R&D Head",
@@ -676,7 +678,7 @@ export function VisitReportForm({
         </div>
         <div className="grid gap-4 md:grid-cols-2">
           <FileUploadField
-            currentValue={report?.report_link}
+            currentValue={report?.report_link ?? (reviewFinalReport && reportType === "Final Pilot Report" ? pilot.final_pilot_report_link : null)}
             helperText="Upload the visit report document when it is available."
             kind="document"
             label="Visit report document"
