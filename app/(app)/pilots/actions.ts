@@ -1855,137 +1855,35 @@ export async function createVisitReportAction(
 
   await validateReportUsers(supabase, errorPath, payload);
 
-  let plannedVisit: PlannedPilotVisit | null = null;
-
-  if (payload.planned_pilot_visit_id) {
-    const { data: plannedVisitData } = await supabase
-      .from("planned_pilot_visits")
-      .select("*")
-      .eq("id", payload.planned_pilot_visit_id)
-      .eq("pilot_id", pilotId)
-      .is("deleted_at", null)
-      .single();
-
-    if (!plannedVisitData) {
-      redirectWithError(errorPath, "Selected planned visit was not found.");
-    }
-
-    plannedVisit = plannedVisitData as PlannedPilotVisit;
-
-    if (plannedVisit.linked_visit_report_id) {
-      redirectWithError(
-        errorPath,
-        "This planned visit already has a linked visit report."
-      );
-    }
-
-    if (!payload.pilot_visit_id) {
-      const actualVisitId = crypto.randomUUID();
-      const actualVisitPayload: PilotVisitInsert = {
-        id: actualVisitId,
-        pilot_id: pilotId,
-        visit_date: payload.report_date ?? todayDate(),
-        visit_number: plannedVisit.visit_number,
-        visit_type: plannedVisitTypeToActualVisitType(plannedVisit.visit_type),
-        visit_status: "Completed",
-        visited_by_user_id: payload.submitted_by_user_id!,
-        visit_summary: payload.report_summary ?? "",
-        visit_report_required: true
-      };
-
-      const { error: createVisitError } = await supabase
-        .from("pilot_visits")
-        .insert(actualVisitPayload);
-
-      if (createVisitError) {
-        redirectWithError(
-          errorPath,
-          createVisitError.message
-        );
-      }
-
-      payload.pilot_visit_id = actualVisitId;
-      plannedVisit.linked_pilot_visit_id = actualVisitId;
-    }
-  }
-
-  if (payload.pilot_visit_id) {
-    const { data: visit } = await supabase
-      .from("pilot_visits")
-      .select("id, visit_report_id")
-      .eq("id", payload.pilot_visit_id)
-      .eq("pilot_id", pilotId)
-      .is("deleted_at", null)
-      .single();
-
-    if (!visit) {
-      redirectWithError(errorPath, "Selected pilot visit was not found.");
-    }
-
-    if (visit.visit_report_id) {
-      redirectWithError(
-        errorPath,
-        "This scheduled visit already has a linked visit report."
-      );
-    }
-  }
+  const { data: plannedVisit } = payload.planned_pilot_visit_id
+    ? await supabase
+        .from("planned_pilot_visits")
+        .select("visit_type")
+        .eq("id", payload.planned_pilot_visit_id)
+        .eq("pilot_id", pilotId)
+        .is("deleted_at", null)
+        .maybeSingle()
+    : { data: null };
 
   const insertPayload: VisitReportInsert = {
     ...payload,
     id: reportId,
     pilot_id: pilotId
   } as VisitReportInsert;
+  const { data, error } = await supabase.rpc("save_pilot_visit_report", {
+    p_report: insertPayload,
+    p_new_visit_type: plannedVisitTypeToActualVisitType(plannedVisit?.visit_type)
+  });
 
-  const { data: createdReport, error } = await supabase
-    .from("visit_reports")
-    .insert(insertPayload)
-    .select("visit_report_code")
-    .single();
-
-  if (error) {
-    redirectWithError(errorPath, error.message);
+  if (error || !data || typeof data !== "object" || Array.isArray(data) ||
+      typeof data.id !== "string" || typeof data.code !== "string") {
+    redirectWithError(errorPath, error?.message ?? "The visit report could not be saved.");
   }
 
-  if (payload.pilot_visit_id) {
-    const {
-      data: linkedPilotVisit,
-      error: linkPilotVisitError
-    } = await supabase
-      .from("pilot_visits")
-      .update({ visit_report_id: reportId })
-      .eq("id", payload.pilot_visit_id)
-      .select("id")
-      .maybeSingle();
-
-    if (linkPilotVisitError || !linkedPilotVisit) {
-      redirectWithError(
-        errorPath,
-        `The visit report was saved, but the pilot visit could not be linked: ${linkPilotVisitError?.message ?? "the visit is unavailable or you do not have permission"}`
-      );
-    }
-  }
-
-  if (plannedVisit) {
-    const {
-      data: completedPlannedVisit,
-      error: completePlannedVisitError
-    } = await supabase
-      .from("planned_pilot_visits")
-      .update({
-        linked_pilot_visit_id: payload.pilot_visit_id,
-        linked_visit_report_id: reportId,
-        planned_visit_status: "Completed"
-      })
-      .eq("id", plannedVisit.id)
-      .select("id")
-      .maybeSingle();
-
-    if (completePlannedVisitError || !completedPlannedVisit) {
-      redirectWithError(
-        errorPath,
-        `The visit report was saved, but the planned visit could not be completed: ${completePlannedVisitError?.message ?? "the planned visit is unavailable or you do not have permission"}`
-      );
-    }
+  const savedReportPath = `${errorPath}/reports/${data.id}?saved=1`;
+  if (data.created === false) {
+    revalidatePilot(pilotId);
+    redirect(savedReportPath);
   }
 
   await updatePilotFromReport(supabase, pilotId, payload, formData);
@@ -2040,7 +1938,7 @@ export async function createVisitReportAction(
         pilotSummary.rd_head_user_id
       ],
       reportCode:
-        createdReport.visit_report_code ??
+        data.code ??
         insertPayload.visit_report_code ??
         pilotSummary.pilot_code,
       reportId,
@@ -2049,7 +1947,7 @@ export async function createVisitReportAction(
   }
 
   revalidatePilot(pilotId);
-  redirect(`${errorPath}?saved_report=${reportId}`);
+  redirect(savedReportPath);
 }
 
 export async function updateVisitReportAction(
@@ -2205,7 +2103,7 @@ export async function updateVisitReportAction(
 
   await updatePilotFromReport(supabase, pilotId, payload, formData);
   revalidatePilot(pilotId);
-  redirect(`/pilots/${pilotId}?saved_report=${reportId}`);
+  redirect(`/pilots/${pilotId}/reports/${reportId}?saved=1`);
 }
 
 async function validateReportUsers(

@@ -397,7 +397,9 @@ export default async function PilotDetailPage({
       .select("*")
       .eq("pilot_id", pilot.id)
       .is("deleted_at", null)
-      .order("report_date", { ascending: false }),
+      .order("report_date", { ascending: false })
+      .order("created_at", { ascending: false })
+      .order("id", { ascending: false }),
     supabase
       .from("dispatches")
       .select(

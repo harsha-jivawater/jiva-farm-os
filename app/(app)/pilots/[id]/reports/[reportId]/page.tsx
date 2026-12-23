@@ -26,6 +26,7 @@ import { pilotScope } from "@/lib/users/record-scope";
 
 type VisitReportPageProps = {
   params: Promise<{ id: string; reportId: string }>;
+  searchParams: Promise<{ saved?: string }>;
 };
 
 function DetailItem({
@@ -64,8 +65,8 @@ function observationEntries(value: VisitReport["parameter_observations"]) {
   );
 }
 
-export default async function VisitReportPage({ params }: VisitReportPageProps) {
-  const { id, reportId } = await params;
+export default async function VisitReportPage({ params, searchParams }: VisitReportPageProps) {
+  const [{ id, reportId }, { saved }] = await Promise.all([params, searchParams]);
   const supabase = await createClient();
   const currentUser = await getCurrentInternalUser(supabase, `/pilots/${id}`);
 
@@ -148,6 +149,12 @@ export default async function VisitReportPage({ params }: VisitReportPageProps) 
         eyebrow={reportRow.visit_report_code}
         title={reportRow.report_title}
       />
+
+      {saved === "1" && (
+        <p role="status" className="mb-4 rounded-lg bg-green-50 p-3 text-sm font-medium text-green-800">
+          Visit report saved successfully.
+        </p>
+      )}
 
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <DetailItem
