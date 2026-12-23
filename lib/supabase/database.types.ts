@@ -3494,6 +3494,13 @@ export type Database = {
         };
         Returns: Json;
       };
+      save_pilot_visit_report: {
+        Args: {
+          p_report: Json;
+          p_new_visit_type: string;
+        };
+        Returns: Json;
+      };
       get_visible_planned_visit_counts: {
         Args: {
           p_today: string;
