@@ -1036,6 +1036,21 @@ export async function generatePilotVisitScheduleAction(
   redirect(errorPath);
 }
 
+export async function startPilotRoundTwoAction(id: string) {
+  const supabase = await createClient();
+  const path = `/pilots/${id}`;
+  await getCurrentProfile(supabase, path);
+  const { data, error } = await supabase.rpc("start_pilot_round_two", { parent_id: id });
+  if (error || !data) {
+    redirectWithError(path, error?.code === "23505"
+      ? "Round 2 already exists for this pilot."
+      : error?.message ?? "Could not start Round 2.");
+  }
+  revalidatePath("/pilots");
+  revalidatePath(path);
+  redirect(`/pilots/${data}`);
+}
+
 export async function createPilotAction(formData: FormData) {
   const supabase = await createClient();
   const errorPath = "/pilots/new";

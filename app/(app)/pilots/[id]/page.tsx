@@ -15,6 +15,7 @@ import {
   deletePilotAction,
   generatePilotVisitScheduleAction,
   restorePilotAction,
+  startPilotRoundTwoAction,
   updatePlannedPilotVisitAction
 } from "@/app/(app)/pilots/actions";
 import {
@@ -67,7 +68,7 @@ import {
   hasAnyRole,
   isAdmin
 } from "@/lib/users/permissions";
-import { pilotScope } from "@/lib/users/record-scope";
+import { loadDirectReportIds, pilotScope } from "@/lib/users/record-scope";
 
 type PilotDetailPageProps = {
   params: Promise<{
@@ -330,6 +331,24 @@ export default async function PilotDetailPage({
   const canDelete = canDeleteActive && !isDeleted;
   const canRestore = canViewDeletedRecords && isDeleted;
   const canManageVisitPlans = canManageVisitPlansActive && !isDeleted;
+  const roundOneId = pilot.round_one_pilot_id;
+  const closed = ["Closed - Successful", "Closed - Failed", "Closed - Inconclusive"].includes(pilot.pilot_status);
+  const [roundTwoResult, directReports] = await Promise.all([
+    !roundOneId && closed && !isDeleted
+      ? supabase.from("pilots").select("id, pilot_code").eq("round_one_pilot_id", pilot.id).is("deleted_at", null).maybeSingle()
+      : Promise.resolve({ data: null, error: null }),
+    closed && !roundOneId && !isDeleted && hasAnyRole(currentUser, ["Agronomist"])
+      ? loadDirectReportIds(supabase, currentUser.id, ["Research Assistant"])
+      : Promise.resolve([])
+  ]);
+  const managesPilot =
+    hasAnyRole(currentUser, ["R&D Head"]) ||
+    (hasAnyRole(currentUser, ["Research Assistant"]) &&
+      [pilot.pilot_owner_user_id, pilot.research_assistant_user_id, pilot.created_by_user_id].includes(currentUser.id)) ||
+    (hasAnyRole(currentUser, ["Agronomist"]) &&
+      ([pilot.pilot_owner_user_id, pilot.agronomist_user_id, pilot.created_by_user_id].includes(currentUser.id) ||
+        (pilot.research_assistant_user_id !== null && directReports.includes(pilot.research_assistant_user_id))));
+  const canStartRoundTwo = canWrite && managesPilot && closed && !roundOneId && !roundTwoResult.data && !roundTwoResult.error;
   const [
     { data: users },
     { data: institutions },
@@ -873,6 +892,19 @@ export default async function PilotDetailPage({
             <ArrowLeft className="h-4 w-4" aria-hidden="true" />
             Back
           </Link>
+          {roundOneId ? (
+            <Link className="self-center text-sm font-semibold text-brand-700 underline" href={`/pilots/${roundOneId}`}>View Round 1</Link>
+          ) : roundTwoResult.data ? (
+            <Link className="self-center text-sm font-semibold text-brand-700 underline" href={`/pilots/${roundTwoResult.data.id}`}>
+              View Round 2 · {roundTwoResult.data.pilot_code}
+            </Link>
+          ) : canStartRoundTwo ? (
+            <form action={startPilotRoundTwoAction.bind(null, pilot.id)}>
+              <button className="min-h-10 rounded-md border border-brand-200 px-4 text-sm font-semibold text-brand-700" type="submit">
+                Start Round 2
+              </button>
+            </form>
+          ) : null}
           {canWrite ? (
             <Link
               className="inline-flex min-h-10 items-center justify-center gap-2 rounded-md bg-brand-600 px-4 py-2 text-sm font-semibold text-white shadow-sm hover:bg-brand-700"
