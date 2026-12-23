@@ -1863,6 +1863,7 @@ export type Database = {
       };
       pilots: {
         Row: {
+          round_one_pilot_id: string | null;
           id: string;
           business_sector: string;
           pilot_code: string;
@@ -1964,6 +1965,7 @@ export type Database = {
           restored_by_user_id: string | null;
         };
         Insert: {
+          round_one_pilot_id?: string | null;
           id?: string;
           business_sector?: string;
           pilot_code?: string;
@@ -2065,6 +2067,7 @@ export type Database = {
           restored_by_user_id?: string | null;
         };
         Update: {
+          round_one_pilot_id?: string | null;
           id?: string;
           business_sector?: string;
           pilot_code?: string;
@@ -3376,6 +3379,7 @@ export type Database = {
     };
     Views: Record<string, never>;
     Functions: {
+      start_pilot_round_two: { Args: { parent_id: string }; Returns: string };
       get_sales_forecast_summary: {
         Args: { p_month_start: string };
         Returns: Json;
