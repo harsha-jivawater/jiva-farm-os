@@ -81,6 +81,7 @@ type PilotDetailPageProps = {
     pilot_visit_id?: string;
     restored?: string;
     saved_report?: string;
+    review_final?: string;
   }>;
 };
 
@@ -348,6 +349,10 @@ export default async function PilotDetailPage({
     (hasAnyRole(currentUser, ["Agronomist"]) &&
       ([pilot.pilot_owner_user_id, pilot.agronomist_user_id, pilot.created_by_user_id].includes(currentUser.id) ||
         (pilot.research_assistant_user_id !== null && directReports.includes(pilot.research_assistant_user_id))));
+  const reviewFinalReport =
+    query.review_final === "1" &&
+    canWrite &&
+    hasAnyRole(currentUser, ["R&D Head", "Admin"]);
   const canStartRoundTwo = canWrite && managesPilot && closed && !roundOneId && !roundTwoResult.data && !roundTwoResult.error;
   const [
     { data: users },
@@ -560,6 +565,7 @@ export default async function PilotDetailPage({
   const finalReport = reportsList.find(
     (report) => report.report_type === "Final Pilot Report"
   );
+  const startFinalReportReview = reviewFinalReport && !finalReport;
   const latestReport = reportsList[0];
   const finalApprovalPending =
     finalReport?.report_status === "Submitted" ||
@@ -918,6 +924,12 @@ export default async function PilotDetailPage({
           ) : null}
         </div>
       </div>
+
+      {!roundOneId && !closed && canWrite && managesPilot && (
+        <p className="mt-4 text-sm text-slate-600">
+          Start Round 2 becomes available here after Round 1 is closed. It uses the same farmer lead.
+        </p>
+      )}
 
       {query.error ? (
         <div className="mt-5 rounded-md border border-red-200 bg-red-50 px-4 py-3 text-sm leading-6 text-red-700">
@@ -1403,6 +1415,20 @@ export default async function PilotDetailPage({
       </SectionCard>
 
       <SectionCard id="add-visit-report" title="Visit Reports">
+        {reviewFinalReport && finalReport && (
+          <Link
+            className="m-4 inline-block text-sm font-semibold text-brand-700 underline"
+            href={`/pilots/${pilot.id}/reports/${finalReport.id}/edit`}
+          >
+            Review existing Final Pilot Report
+          </Link>
+        )}
+        {startFinalReportReview && (
+          <div className="space-y-2 px-4 pt-4 text-sm text-slate-700">
+            <p>Review the final report and record your review notes. Set Report status to Approved before closing the pilot.</p>
+            {finalPilotReportUrl && <FileLink href={finalPilotReportUrl} label="Open the saved final report file" />}
+          </div>
+        )}
         {unlinkedMonitoringReports.length > 0 ? (
           <div className="mb-4 flex gap-3 rounded-md border border-amber-200 bg-amber-50 px-4 py-3 text-sm leading-6 text-amber-900">
             <AlertTriangle
@@ -1594,7 +1620,7 @@ export default async function PilotDetailPage({
         {canWrite ? (
           <details
             className="mt-4 rounded-md border border-slate-200 bg-slate-50"
-            open={Boolean(selectedPlannedVisitId || selectedPilotVisitId)}
+            open={Boolean(selectedPlannedVisitId || selectedPilotVisitId || startFinalReportReview)}
           >
             <summary className="cursor-pointer px-4 py-3 text-sm font-semibold text-brand-700">
               Submit Visit Report
@@ -1612,6 +1638,7 @@ export default async function PilotDetailPage({
                 defaultPlannedVisitId={selectedPlannedVisitId}
                 defaultPilotVisitId={selectedPilotVisitId}
                 pilot={pilot}
+                reviewFinalReport={startFinalReportReview}
                 plannedVisits={plannedVisitsList}
                 users={usersList}
                 visits={visitsList}

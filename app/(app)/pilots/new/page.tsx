@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { createPilotAction } from "@/app/(app)/pilots/actions";
 import { PageHeader } from "@/components/page-header";
 import { PilotForm } from "@/components/pilots/pilot-form";
@@ -73,6 +74,11 @@ export default async function NewPilotPage({ searchParams }: NewPilotPageProps) 
         title="Add New Pilot"
         description="Create a pilot for one farmer, crop, and location. The device is assigned through dispatch."
       />
+      <p className="mb-4 text-sm text-slate-600">
+        Starting a second round? Open the closed Round 1 pilot from{" "}
+        <Link className="font-semibold text-brand-700 underline" href="/pilots">Pilots</Link>
+        {" "}and select Start Round 2. Farm OS reuses the existing farmer lead.
+      </p>
       <PilotForm
         action={createPilotAction}
         cancelHref="/pilots"
