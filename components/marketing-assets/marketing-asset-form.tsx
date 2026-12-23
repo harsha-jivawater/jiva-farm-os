@@ -138,6 +138,7 @@ export function MarketingAssetForm({
   const [deliveryFormat, setDeliveryFormat] = useState(
     asset?.delivery_format ?? "Digital"
   );
+  const [selectedFileName, setSelectedFileName] = useState<string | null>(null);
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [isUploading, setIsUploading] = useState(false);
   const rule = uploadRules["marketing-asset"];
@@ -322,7 +323,10 @@ export function MarketingAssetForm({
             name="asset_type"
             onChange={(value) => {
               setAssetType(value);
-              if (value === "Video") setContentSource("link");
+              if (value === "Video") {
+                setContentSource("link");
+                setSelectedFileName(null);
+              }
               setUploadError(null);
             }}
             options={marketingAssetTypeOptions}
@@ -415,6 +419,7 @@ export function MarketingAssetForm({
                     setContentSource("link");
                     setUploadError(null);
                     if (fileRef.current) fileRef.current.value = "";
+                    setSelectedFileName(null);
                   }}
                   type="button"
                 >
@@ -459,11 +464,20 @@ export function MarketingAssetForm({
                     <input
                       accept={rule.accept}
                       className="sr-only"
-                      onChange={() => setUploadError(null)}
+                      onChange={(event) => {
+                        const file = event.currentTarget.files?.[0];
+                        setSelectedFileName(file?.name ?? null);
+                        setUploadError(null);
+                      }}
                       ref={fileRef}
                       type="file"
                     />
                   </label>
+                  <p role="status" className="mt-2 break-all text-sm text-slate-700">
+                    {selectedFileName
+                      ? `Selected: ${selectedFileName}. Submit to upload it.`
+                      : "No new file selected."}
+                  </p>
                 </div>
               )}
             </div>

@@ -105,6 +105,7 @@ test("Designer submits a physical Research Document with a PDF", async ({ page }
     mimeType: "application/pdf",
     name: "designer-research.pdf"
   });
+  await expect(page.getByRole("status").filter({ hasText: "Selected: designer-research.pdf" })).toBeVisible();
   await page.getByRole("button", { name: "Submit for review" }).click();
   await expect(page).toHaveURL(/\/marketing-library\/[0-9a-f-]+$/i, { timeout: 25_000 });
   await expect(page.getByText("Pending Review", { exact: true }).first()).toBeVisible();
