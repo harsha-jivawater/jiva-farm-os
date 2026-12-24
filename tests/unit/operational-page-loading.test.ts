@@ -309,3 +309,39 @@ describe("monitoring empty/error behavior", () => {
     expect(metrics).toHaveLength(0);
   });
 });
+
+vi.mock("@/app/(app)/pilots/actions", () => ({
+  createPlannedPilotVisitAction: vi.fn(),
+  createPilotVisitAction: vi.fn(),
+  createVisitReportAction: vi.fn(),
+  deletePlannedPilotVisitAction: vi.fn(),
+  deletePilotAction: vi.fn(),
+  generatePilotVisitScheduleAction: vi.fn(),
+  restorePilotAction: vi.fn(),
+  startPilotRoundTwoAction: vi.fn(),
+  updatePlannedPilotVisitAction: vi.fn()
+}));
+
+describe("pilot detail query scope", () => {
+  it.each([true, false])("only requests linked partner records (linked=%s)", async (linked) => {
+    const { default: Detail } = await import("@/app/(app)/pilots/[id]/page");
+    const started = mockQueries(q => ok(q.table === "pilots" ? {
+      ...pilot, institution_id: linked ? "inst-1" : null, dealer_id: linked ? "dealer-1" : null
+    } : []));
+    const page = await Detail({ params: Promise.resolve({ id: pilot.id }), searchParams: Promise.resolve({}) });
+    expect(started.map(q => q.table)).toEqual(["pilots"]);
+    const content = page.props.children;
+    await content.type(content.props);
+    for (const [table, id] of [["dealers", "dealer-1"], ["institutions", "inst-1"]]) {
+      const matches = started.filter(q => q.table === table);
+      expect(matches).toHaveLength(linked ? 1 : 0);
+      if (linked) expect(hasCall(matches[0], "eq", "id", id)).toBe(true);
+    }
+    const reports = started.find(q => q.table === "visit_reports")!;
+    expect(hasCall(reports, "eq", "pilot_id", pilot.id)).toBe(true);
+    expect(hasCall(reports, "is", "deleted_at", null)).toBe(true);
+    expect(hasCall(reports, "select", "*")).toBe(false);
+    expect(reports.calls.filter(c => c.method === "order").map(c => c.args[0]))
+      .toEqual(["report_date", "created_at", "id"]);
+  });
+});

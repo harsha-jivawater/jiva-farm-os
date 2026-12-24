@@ -19,7 +19,7 @@ type PilotVisitFormProps = {
   action: (formData: FormData) => void | Promise<void>;
   cancelHref?: string;
   compact?: boolean;
-  reports: VisitReport[];
+  reports: Pick<VisitReport, "id" | "visit_report_code" | "report_title">[];
   users: UserOption[];
   visit?: PilotVisit;
 };
