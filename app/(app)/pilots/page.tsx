@@ -392,6 +392,11 @@ type SummaryCardProps = {
   cardFilter: PilotCardFilterValue | "";
 };
 
+// Attach the handler immediately, even if the list is still loading.
+function unavailableSummary() {
+  return { data: null, error: { message: "Summary request failed" } };
+}
+
 function SummaryPlaceholder({ count }: { count: number }) {
   return Array.from({ length: count }, (_, index) => (
     <div
@@ -411,7 +416,7 @@ async function PilotSummaryCards({ result, params, cardFilter }: SummaryCardProp
     console.error("[Pilots] KPI summary RPC unavailable", kpiResult.error);
   }
 
-  const kpis = readKpis(kpiResult.data);
+  const kpis = kpiResult.error || !kpiResult.data ? null : readKpis(kpiResult.data);
   const cardHref = (nextCardFilter: PilotCardFilterValue) =>
     pilotCardHref(params, cardFilter === nextCardFilter ? "" : nextCardFilter);
 
@@ -421,56 +426,56 @@ async function PilotSummaryCards({ result, params, cardFilter }: SummaryCardProp
           href={pilotCardHref(params, "")}
           icon={Microscope}
           label="Total Pilots"
-          value={kpis.total}
+          value={kpis?.total ?? null}
         />
         <KpiCard
           href={cardHref("active_pilots")}
           icon={ClipboardList}
           isActive={cardFilter === "active_pilots"}
           label="Active Pilots"
-          value={kpis.active}
+          value={kpis?.active ?? null}
         />
         <KpiCard
           href={cardHref("device_installed")}
           icon={Wrench}
           isActive={cardFilter === "device_installed"}
           label="Device Installed"
-          value={kpis.installed}
+          value={kpis?.installed ?? null}
         />
         <KpiCard
           href={cardHref("visit_report_pending")}
           icon={FileClock}
           isActive={cardFilter === "visit_report_pending"}
           label="Visit Report Pending"
-          value={kpis.visitPending}
+          value={kpis?.visitPending ?? null}
         />
         <KpiCard
           href={cardHref("final_report_pending")}
           icon={FileClock}
           isActive={cardFilter === "final_report_pending"}
           label="Final Report Pending"
-          value={kpis.finalPending}
+          value={kpis?.finalPending ?? null}
         />
         <KpiCard
           href={cardHref("final_report_reviewed")}
           icon={FileSearch}
           isActive={cardFilter === "final_report_reviewed"}
           label="Final Report Reviewed"
-          value={kpis.finalReviewed}
+          value={kpis?.finalReviewed ?? null}
         />
         <KpiCard
           href={cardHref("scale_up_recommended")}
           icon={TrendingUp}
           isActive={cardFilter === "scale_up_recommended"}
           label="Scale-up Recommended"
-          value={kpis.scaleUp}
+          value={kpis?.scaleUp ?? null}
         />
         <KpiCard
           href={cardHref("closed_successful")}
           icon={CheckCircle2}
           isActive={cardFilter === "closed_successful"}
           label="Closed Successful"
-          value={kpis.successful}
+          value={kpis?.successful ?? null}
         />
     </>
   );
@@ -483,7 +488,7 @@ async function PlannedVisitSummaryCards({ result, params, cardFilter }: SummaryC
     unknown
   > | null;
   const plannedVisitCount = (key: string) =>
-    plannedVisitSummaryError ? null : numberValue(plannedVisitSummary?.[key]);
+    plannedVisitSummaryError || !plannedVisitSummary ? null : numberValue(plannedVisitSummary?.[key]);
 
   if (plannedVisitSummaryError) {
     logSupabaseError(
@@ -619,10 +624,11 @@ export default async function PilotsPage({ searchParams }: PilotsPageProps) {
       filters.scale_up_recommended
     )
   };
+  const summaryKey = JSON.stringify([summaryFilters, cardFilter, today]);
   const pilotSummary = recordState === "active"
     ? timeAsync("pilots kpi summary rpc", () =>
         supabase.rpc("get_pilots_page_kpis", summaryFilters)
-      )
+      ).catch(unavailableSummary)
     : null;
   const plannedVisitSummary = recordState === "active"
     ? timeAsync("pilots planned visit summary rpc", () =>
@@ -630,7 +636,7 @@ export default async function PilotsPage({ searchParams }: PilotsPageProps) {
           ...summaryFilters,
           p_today: today
         })
-      )
+      ).catch(unavailableSummary)
     : null;
 
   let query = supabase
@@ -804,10 +810,10 @@ export default async function PilotsPage({ searchParams }: PilotsPageProps) {
 
       {pilotSummary && plannedVisitSummary ? (
         <div className="mt-5 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-          <Suspense fallback={<SummaryPlaceholder count={8} />}>
+          <Suspense key={`pilots-${summaryKey}`} fallback={<SummaryPlaceholder count={8} />}>
             <PilotSummaryCards result={pilotSummary} params={params} cardFilter={cardFilter} />
           </Suspense>
-          <Suspense fallback={<SummaryPlaceholder count={6} />}>
+          <Suspense key={`visits-${summaryKey}`} fallback={<SummaryPlaceholder count={6} />}>
             <PlannedVisitSummaryCards result={plannedVisitSummary} params={params} cardFilter={cardFilter} />
           </Suspense>
         </div>
