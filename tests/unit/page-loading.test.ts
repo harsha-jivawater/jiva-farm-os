@@ -55,3 +55,34 @@ describe("independent page queries", () => {
     }
   });
 });
+
+describe("Pilots streaming", () => {
+  it("returns the filtered list even when both count requests are pending", async () => {
+    let release!: () => void;
+    const pending = new Promise<void>((resolve) => { release = resolve; });
+    const rpc = vi.fn(() => pending);
+    const from = (name: string): unknown => new Proxy({}, {
+      get(_, property) {
+        if (property === "then") {
+          const ready = Promise.resolve({ data: [], count: 0, error: null });
+          return ready.then.bind(ready);
+        }
+        return () => from(name);
+      }
+    });
+    mocks.createClient.mockResolvedValue({ from, rpc });
+    let rendered = false;
+    const page = PilotsPage({ searchParams: Promise.resolve({ q: "Coconut" }) })
+      .then(() => { rendered = true; });
+    try {
+      await vi.waitFor(() => expect(rendered).toBe(true));
+      expect(rpc).toHaveBeenCalledTimes(2);
+      for (const name of ["get_pilots_page_kpis", "get_visible_planned_visit_counts"]) {
+        expect(rpc).toHaveBeenCalledWith(name, expect.objectContaining({ p_q: "Coconut" }));
+      }
+    } finally {
+      release();
+      await page;
+    }
+  });
+});

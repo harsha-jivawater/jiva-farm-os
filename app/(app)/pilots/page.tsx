@@ -1,3 +1,4 @@
+import { Suspense } from "react";
 import Link from "next/link";
 import {
   AlertTriangle,
@@ -385,6 +386,168 @@ function ActionButtons({
   );
 }
 
+type SummaryCardProps = {
+  result: PromiseLike<{ data: unknown; error: { message: string } | null }>;
+  params: Awaited<PilotsPageProps["searchParams"]>;
+  cardFilter: PilotCardFilterValue | "";
+};
+
+// Attach the handler immediately, even if the list is still loading.
+function unavailableSummary() {
+  return { data: null, error: { message: "Summary request failed" } };
+}
+
+function SummaryPlaceholder({ count }: { count: number }) {
+  return Array.from({ length: count }, (_, index) => (
+    <div
+      aria-hidden={index > 0 ? true : undefined}
+      className="h-[106px] rounded-lg border border-slate-200 bg-white p-4 text-sm text-slate-500"
+      key={index}
+      role={index === 0 ? "status" : undefined}
+    >
+      {index === 0 ? "Loading counts…" : null}
+    </div>
+  ));
+}
+
+async function PilotSummaryCards({ result, params, cardFilter }: SummaryCardProps) {
+  const kpiResult = await result;
+  if (kpiResult.error) {
+    console.error("[Pilots] KPI summary RPC unavailable", kpiResult.error);
+  }
+
+  const kpis = kpiResult.error || !kpiResult.data ? null : readKpis(kpiResult.data);
+  const cardHref = (nextCardFilter: PilotCardFilterValue) =>
+    pilotCardHref(params, cardFilter === nextCardFilter ? "" : nextCardFilter);
+
+  return (
+    <>
+        <KpiCard
+          href={pilotCardHref(params, "")}
+          icon={Microscope}
+          label="Total Pilots"
+          value={kpis?.total ?? null}
+        />
+        <KpiCard
+          href={cardHref("active_pilots")}
+          icon={ClipboardList}
+          isActive={cardFilter === "active_pilots"}
+          label="Active Pilots"
+          value={kpis?.active ?? null}
+        />
+        <KpiCard
+          href={cardHref("device_installed")}
+          icon={Wrench}
+          isActive={cardFilter === "device_installed"}
+          label="Device Installed"
+          value={kpis?.installed ?? null}
+        />
+        <KpiCard
+          href={cardHref("visit_report_pending")}
+          icon={FileClock}
+          isActive={cardFilter === "visit_report_pending"}
+          label="Visit Report Pending"
+          value={kpis?.visitPending ?? null}
+        />
+        <KpiCard
+          href={cardHref("final_report_pending")}
+          icon={FileClock}
+          isActive={cardFilter === "final_report_pending"}
+          label="Final Report Pending"
+          value={kpis?.finalPending ?? null}
+        />
+        <KpiCard
+          href={cardHref("final_report_reviewed")}
+          icon={FileSearch}
+          isActive={cardFilter === "final_report_reviewed"}
+          label="Final Report Reviewed"
+          value={kpis?.finalReviewed ?? null}
+        />
+        <KpiCard
+          href={cardHref("scale_up_recommended")}
+          icon={TrendingUp}
+          isActive={cardFilter === "scale_up_recommended"}
+          label="Scale-up Recommended"
+          value={kpis?.scaleUp ?? null}
+        />
+        <KpiCard
+          href={cardHref("closed_successful")}
+          icon={CheckCircle2}
+          isActive={cardFilter === "closed_successful"}
+          label="Closed Successful"
+          value={kpis?.successful ?? null}
+        />
+    </>
+  );
+}
+
+async function PlannedVisitSummaryCards({ result, params, cardFilter }: SummaryCardProps) {
+  const { data: plannedVisitSummaryData, error: plannedVisitSummaryError } = await result;
+  const plannedVisitSummary = plannedVisitSummaryData as Record<
+    string,
+    unknown
+  > | null;
+  const plannedVisitCount = (key: string) =>
+    plannedVisitSummaryError || !plannedVisitSummary ? null : numberValue(plannedVisitSummary?.[key]);
+
+  if (plannedVisitSummaryError) {
+    logSupabaseError(
+      "Pilots planned visit summary unavailable",
+      plannedVisitSummaryError
+    );
+  }
+
+  const cardHref = (nextCardFilter: PilotCardFilterValue) =>
+    pilotCardHref(params, cardFilter === nextCardFilter ? "" : nextCardFilter);
+
+  return (
+    <>
+        <KpiCard
+          href={cardHref("total_planned_visits")}
+          icon={CalendarCheck2}
+          isActive={cardFilter === "total_planned_visits"}
+          label="Total Planned Visits"
+          value={plannedVisitCount("total")}
+        />
+        <KpiCard
+          href={cardHref("upcoming_visits")}
+          icon={CalendarClock}
+          isActive={cardFilter === "upcoming_visits"}
+          label="Upcoming Visits"
+          value={plannedVisitCount("upcoming")}
+        />
+        <KpiCard
+          href={cardHref("visits_due_this_week")}
+          icon={CalendarCheck2}
+          isActive={cardFilter === "visits_due_this_week"}
+          label="Visits Due This Week"
+          value={plannedVisitCount("dueWeek")}
+        />
+        <KpiCard
+          href={cardHref("overdue_visits")}
+          icon={AlertTriangle}
+          isActive={cardFilter === "overdue_visits"}
+          label="Overdue Visits"
+          value={plannedVisitCount("overdue")}
+        />
+        <KpiCard
+          href={cardHref("planned_visit_reports_pending")}
+          icon={FileClock}
+          isActive={cardFilter === "planned_visit_reports_pending"}
+          label="Planned Visit Reports Pending"
+          value={plannedVisitCount("pendingReport")}
+        />
+        <KpiCard
+          href={cardHref("planned_visits_completed")}
+          icon={CheckCircle2}
+          isActive={cardFilter === "planned_visits_completed"}
+          label="Planned Visits Completed"
+          value={plannedVisitCount("completed")}
+        />
+    </>
+  );
+}
+
 export default async function PilotsPage({ searchParams }: PilotsPageProps) {
   const startedAt = perfStart();
   const params = await searchParams;
@@ -415,7 +578,7 @@ export default async function PilotsPage({ searchParams }: PilotsPageProps) {
       ? DISTRICTS_BY_STATE[filters.state as keyof typeof DISTRICTS_BY_STATE]
       : [];
 
-  const loadOptionsAndKpis = () => timeAsync("pilots option and kpi queries", () =>
+  const loadOptions = () => timeAsync("pilots filter options", () =>
     Promise.all([
       timeAsync("pilots users query", () =>
         supabase
@@ -439,30 +602,42 @@ export default async function PilotsPage({ searchParams }: PilotsPageProps) {
           .is("deleted_at", null)
           .order("dealer_name", { ascending: true })
           .limit(200)
-      ),
-      timeAsync("pilots kpi summary rpc", () =>
-        supabase.rpc("get_pilots_page_kpis", {
-          p_q: cleanedSearch || null,
-          p_pilot_type: filters.pilot_type || null,
-          p_pilot_status: filters.pilot_status || null,
-          p_pilot_result_status: filters.pilot_result_status || null,
-          p_crop: filters.crop || null,
-          p_state: filters.state || null,
-          p_district: filters.district || null,
-          p_pilot_owner_user_id: filters.pilot_owner_user_id || null,
-          p_research_assistant_user_id:
-            filters.research_assistant_user_id || null,
-          p_agronomist_user_id: filters.agronomist_user_id || null,
-          p_rd_head_user_id: filters.rd_head_user_id || null,
-          p_institution_id: filters.institution_id || null,
-          p_dealer_id: filters.dealer_id || null,
-          p_scale_up_recommended: scaleUpFilterValue(
-            filters.scale_up_recommended
-          )
-        })
       )
     ])
   );
+  const summaryFilters = {
+    p_q: cleanedSearch || null,
+    p_pilot_type: filters.pilot_type || null,
+    p_pilot_status: filters.pilot_status || null,
+    p_pilot_result_status: filters.pilot_result_status || null,
+    p_crop: filters.crop || null,
+    p_state: filters.state || null,
+    p_district: filters.district || null,
+    p_pilot_owner_user_id: filters.pilot_owner_user_id || null,
+    p_research_assistant_user_id:
+      filters.research_assistant_user_id || null,
+    p_agronomist_user_id: filters.agronomist_user_id || null,
+    p_rd_head_user_id: filters.rd_head_user_id || null,
+    p_institution_id: filters.institution_id || null,
+    p_dealer_id: filters.dealer_id || null,
+    p_scale_up_recommended: scaleUpFilterValue(
+      filters.scale_up_recommended
+    )
+  };
+  const summaryKey = JSON.stringify([summaryFilters, cardFilter, today]);
+  const pilotSummary = recordState === "active"
+    ? timeAsync("pilots kpi summary rpc", () =>
+        supabase.rpc("get_pilots_page_kpis", summaryFilters)
+      ).catch(unavailableSummary)
+    : null;
+  const plannedVisitSummary = recordState === "active"
+    ? timeAsync("pilots planned visit summary rpc", () =>
+        supabase.rpc("get_visible_planned_visit_counts", {
+          ...summaryFilters,
+          p_today: today
+        })
+      ).catch(unavailableSummary)
+    : null;
 
   let query = supabase
     .from("pilots")
@@ -558,35 +733,9 @@ export default async function PilotsPage({ searchParams }: PilotsPageProps) {
   };
 
   const [
-    [{ data: users }, { data: institutions }, { data: dealers }, kpiResult],
-    { data, error, count },
-    { data: plannedVisitSummaryData, error: plannedVisitSummaryError }
-  ] = await Promise.all([
-    loadOptionsAndKpis(),
-    loadList(),
-    timeAsync("pilots planned visit summary rpc", () =>
-      supabase.rpc("get_visible_planned_visit_counts", {
-        p_today: today,
-        p_q: cleanedSearch || null,
-        p_pilot_type: filters.pilot_type || null,
-        p_pilot_status: filters.pilot_status || null,
-        p_pilot_result_status: filters.pilot_result_status || null,
-        p_crop: filters.crop || null,
-        p_state: filters.state || null,
-        p_district: filters.district || null,
-        p_pilot_owner_user_id: filters.pilot_owner_user_id || null,
-        p_research_assistant_user_id:
-          filters.research_assistant_user_id || null,
-        p_agronomist_user_id: filters.agronomist_user_id || null,
-        p_rd_head_user_id: filters.rd_head_user_id || null,
-        p_institution_id: filters.institution_id || null,
-        p_dealer_id: filters.dealer_id || null,
-        p_scale_up_recommended: scaleUpFilterValue(
-          filters.scale_up_recommended
-        )
-      })
-    )
-  ]);
+    [{ data: users }, { data: institutions }, { data: dealers }],
+    { data, error, count }
+  ] = await Promise.all([loadOptions(), loadList()]);
   const pilots = (data ?? []) as unknown as Pilot[];
   const totalCount = count ?? pilots.length;
   const usersList = (users ?? []) as UserOption[];
@@ -604,34 +753,12 @@ export default async function PilotsPage({ searchParams }: PilotsPageProps) {
   );
   const dealerMap = new Map(dealersList.map((dealer) => [dealer.id, dealer]));
 
-  if (kpiResult.error) {
-    console.error("[Pilots] KPI summary RPC unavailable", kpiResult.error);
-  }
-
-  const kpis = readKpis(kpiResult.data);
-  const plannedVisitSummary = plannedVisitSummaryData as Record<
-    string,
-    unknown
-  > | null;
-  const plannedVisitCount = (key: string) =>
-    plannedVisitSummaryError ? null : numberValue(plannedVisitSummary?.[key]);
-
-  if (plannedVisitSummaryError) {
-    logSupabaseError(
-      "Pilots planned visit summary unavailable",
-      plannedVisitSummaryError
-    );
-  }
-
   const canExportCsv = canDownloadCsv(currentUser);
   const csvExportHref = exportLink("/pilots/export", params);
   const activeCardFilterLabel = cardFilter
     ? pilotCardFilterLabel(cardFilter)
     : "";
   const clearCardFilterHref = pilotCardHref(params, "");
-  const cardHref = (nextCardFilter: PilotCardFilterValue) =>
-    pilotCardHref(params, cardFilter === nextCardFilter ? "" : nextCardFilter);
-
   logPerf("pilots page total server render", startedAt);
 
   return (
@@ -681,106 +808,15 @@ export default async function PilotsPage({ searchParams }: PilotsPageProps) {
         </div>
       ) : null}
 
-      {recordState === "active" ? (
-      <div className="mt-5 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        <KpiCard
-          href={clearCardFilterHref}
-          icon={Microscope}
-          label="Total Pilots"
-          value={kpis.total}
-        />
-        <KpiCard
-          href={cardHref("active_pilots")}
-          icon={ClipboardList}
-          isActive={cardFilter === "active_pilots"}
-          label="Active Pilots"
-          value={kpis.active}
-        />
-        <KpiCard
-          href={cardHref("device_installed")}
-          icon={Wrench}
-          isActive={cardFilter === "device_installed"}
-          label="Device Installed"
-          value={kpis.installed}
-        />
-        <KpiCard
-          href={cardHref("visit_report_pending")}
-          icon={FileClock}
-          isActive={cardFilter === "visit_report_pending"}
-          label="Visit Report Pending"
-          value={kpis.visitPending}
-        />
-        <KpiCard
-          href={cardHref("final_report_pending")}
-          icon={FileClock}
-          isActive={cardFilter === "final_report_pending"}
-          label="Final Report Pending"
-          value={kpis.finalPending}
-        />
-        <KpiCard
-          href={cardHref("final_report_reviewed")}
-          icon={FileSearch}
-          isActive={cardFilter === "final_report_reviewed"}
-          label="Final Report Reviewed"
-          value={kpis.finalReviewed}
-        />
-        <KpiCard
-          href={cardHref("scale_up_recommended")}
-          icon={TrendingUp}
-          isActive={cardFilter === "scale_up_recommended"}
-          label="Scale-up Recommended"
-          value={kpis.scaleUp}
-        />
-        <KpiCard
-          href={cardHref("closed_successful")}
-          icon={CheckCircle2}
-          isActive={cardFilter === "closed_successful"}
-          label="Closed Successful"
-          value={kpis.successful}
-        />
-        <KpiCard
-          href={cardHref("total_planned_visits")}
-          icon={CalendarCheck2}
-          isActive={cardFilter === "total_planned_visits"}
-          label="Total Planned Visits"
-          value={plannedVisitCount("total")}
-        />
-        <KpiCard
-          href={cardHref("upcoming_visits")}
-          icon={CalendarClock}
-          isActive={cardFilter === "upcoming_visits"}
-          label="Upcoming Visits"
-          value={plannedVisitCount("upcoming")}
-        />
-        <KpiCard
-          href={cardHref("visits_due_this_week")}
-          icon={CalendarCheck2}
-          isActive={cardFilter === "visits_due_this_week"}
-          label="Visits Due This Week"
-          value={plannedVisitCount("dueWeek")}
-        />
-        <KpiCard
-          href={cardHref("overdue_visits")}
-          icon={AlertTriangle}
-          isActive={cardFilter === "overdue_visits"}
-          label="Overdue Visits"
-          value={plannedVisitCount("overdue")}
-        />
-        <KpiCard
-          href={cardHref("planned_visit_reports_pending")}
-          icon={FileClock}
-          isActive={cardFilter === "planned_visit_reports_pending"}
-          label="Planned Visit Reports Pending"
-          value={plannedVisitCount("pendingReport")}
-        />
-        <KpiCard
-          href={cardHref("planned_visits_completed")}
-          icon={CheckCircle2}
-          isActive={cardFilter === "planned_visits_completed"}
-          label="Planned Visits Completed"
-          value={plannedVisitCount("completed")}
-        />
-      </div>
+      {pilotSummary && plannedVisitSummary ? (
+        <div className="mt-5 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+          <Suspense key={`pilots-${summaryKey}`} fallback={<SummaryPlaceholder count={8} />}>
+            <PilotSummaryCards result={pilotSummary} params={params} cardFilter={cardFilter} />
+          </Suspense>
+          <Suspense key={`visits-${summaryKey}`} fallback={<SummaryPlaceholder count={6} />}>
+            <PlannedVisitSummaryCards result={plannedVisitSummary} params={params} cardFilter={cardFilter} />
+          </Suspense>
+        </div>
       ) : null}
 
       {cardFilter ? (
