@@ -1,3 +1,6 @@
+import { readAllRows } from "@/lib/supabase/read-all-rows";
+import { NumberedPagination } from "@/components/pagination/numbered-pagination";
+import { getPageNumber, getPaginationRange } from "@/lib/pagination";
 import Link from "next/link";
 import {
   Award,
@@ -105,7 +108,7 @@ export default async function DealerReportingPage({
     .is("deleted_at", null)
     .order("firm_name", { ascending: true })
     .order("dealer_name", { ascending: true })
-    .limit(5000);
+    .order("id");
 
   if (scope.noRecords) {
     dealerOptionsQuery = dealerOptionsQuery.is("id", null);
@@ -115,7 +118,7 @@ export default async function DealerReportingPage({
     dealerOptionsQuery = dealerOptionsQuery.or(scope.orFilter);
   }
 
-  const [{ data: users }, { data: regions }, { data: dealerOptions }, report] =
+  const [{ data: users }, { data: regions }, { data: dealerOptions, error: optionsError }, report] =
     await Promise.all([
       supabase
         .from("users")
@@ -126,7 +129,7 @@ export default async function DealerReportingPage({
         .from("regions")
         .select("id, region_name")
         .order("region_name", { ascending: true }),
-      dealerOptionsQuery,
+      readAllRows(dealerOptionsQuery),
       loadDealerMonthlyReport({
         filters,
         scope,
@@ -134,6 +137,12 @@ export default async function DealerReportingPage({
       })
     ]);
 
+  if (optionsError) throw optionsError;
+  const pagination = getPaginationRange(getPageNumber(params.page));
+  const visibleDealers = report.dealerRows.slice(pagination.from, pagination.to + 1);
+  const visibleIds = new Set(visibleDealers.map(row => row.dealerId));
+  const visibleStock = report.stockAgingRows.filter(row => visibleIds.has(row.dealerId));
+  const visibleMovement = report.rows.filter(row => visibleIds.has(row.dealerId));
   const currentMonth = isCurrentDealerReportMonth(filters);
   const procurementRows = report.rows.filter(
     (row) => row.metric === "Procurement"
@@ -483,6 +492,12 @@ export default async function DealerReportingPage({
         </div>
       </LiveFilterForm>
 
+      {report.dealerRows.length > pagination.pageSize && (
+        <>
+          <p className="mt-4 text-sm text-slate-600">All three tables show the same page of dealers. Totals and CSV cover all matches.</p>
+          <NumberedPagination basePath="/dealers/reporting" label="dealers" page={pagination.page} pageSize={pagination.pageSize} searchParams={params} totalCount={report.dealerRows.length} />
+        </>
+      )}
       <div className="mt-6 rounded-lg border border-slate-200 bg-white shadow-sm">
         <div className="border-b border-slate-200 px-4 py-3">
           <h2 className="text-base font-semibold text-slate-950">Dealer position</h2>
@@ -506,7 +521,7 @@ export default async function DealerReportingPage({
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-200">
-                {report.dealerRows.map((row) => (
+                {visibleDealers.map((row) => (
                   <tr key={row.dealerId}>
                     <td className="px-4 py-3 font-semibold text-slate-950">{row.dealerName}</td>
                     <td className="px-3 py-3 text-slate-600">{row.dealerCode}</td>
@@ -531,10 +546,10 @@ export default async function DealerReportingPage({
           <span className="flex h-9 w-9 items-center justify-center rounded-md bg-slate-100 text-slate-600"><Boxes className="h-4 w-4" aria-hidden="true" /></span>
           <div><h2 className="text-base font-semibold text-slate-950">Current stock aging</h2><p className="mt-0.5 text-sm text-slate-500">Age starts from the device&apos;s latest dealer-receipt movement date, with dispatch date as fallback.</p></div>
         </div>
-        {report.stockAgingRows.length === 0 ? <div className="p-8 text-center text-sm text-slate-500">No current dealer stock matches these filters.</div> : (
+        {visibleStock.length === 0 ? <div className="p-8 text-center text-sm text-slate-500">No current dealer stock matches these filters.</div> : (
           <div className="overflow-x-auto"><table className="w-full min-w-[52rem] text-left text-sm">
             <thead className="bg-slate-50 text-xs font-semibold uppercase tracking-wide text-slate-500"><tr><th className="px-4 py-3">Dealer</th><th className="px-3 py-3">Serial</th><th className="px-3 py-3">Product</th><th className="px-3 py-3">Received</th><th className="px-3 py-3 text-right">Age</th><th className="px-3 py-3">Bucket</th></tr></thead>
-            <tbody className="divide-y divide-slate-200">{report.stockAgingRows.map((device) => <tr key={device.serialNumber}><td className="px-4 py-3 font-medium text-slate-950">{device.dealerName}</td><td className="px-3 py-3 text-slate-700">{device.serialNumber}</td><td className="px-3 py-3 text-slate-600">{device.productModel}</td><td className="px-3 py-3 text-slate-600">{formatDisplayDate(device.receivedDate)}</td><td className="px-3 py-3 text-right">{device.ageDays ?? "—"}</td><td className="px-3 py-3 font-medium text-slate-700">{device.ageBucket}</td></tr>)}</tbody>
+            <tbody className="divide-y divide-slate-200">{visibleStock.map((device) => <tr key={device.serialNumber}><td className="px-4 py-3 font-medium text-slate-950">{device.dealerName}</td><td className="px-3 py-3 text-slate-700">{device.serialNumber}</td><td className="px-3 py-3 text-slate-600">{device.productModel}</td><td className="px-3 py-3 text-slate-600">{formatDisplayDate(device.receivedDate)}</td><td className="px-3 py-3 text-right">{device.ageDays ?? "—"}</td><td className="px-3 py-3 font-medium text-slate-700">{device.ageBucket}</td></tr>)}</tbody>
           </table></div>
         )}
       </div>
@@ -555,7 +570,7 @@ export default async function DealerReportingPage({
               {selectedMonth} {filters.year} dealer movement
             </h2>
             <p className="mt-1 text-sm text-slate-500">
-              Showing {report.rows.length} report rows for{" "}
+              Showing {visibleMovement.length === report.rows.length ? report.rows.length : `${visibleMovement.length} of ${report.rows.length}`} report rows for{" "}
               {report.summary.dealerCount} dealers.
             </p>
           </div>
@@ -596,7 +611,7 @@ export default async function DealerReportingPage({
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-200">
-                {report.rows.map((row) => (
+                {visibleMovement.map((row) => (
                   <tr
                     className={
                       row.metric === "Procurement"

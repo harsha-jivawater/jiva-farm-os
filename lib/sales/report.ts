@@ -1,3 +1,4 @@
+import { readAllRows } from "@/lib/supabase/read-all-rows";
 import { actualPrimarySaleStatuses, normalizeFinancialYearStart, salesFinancialYearRange } from "@/lib/sales/dashboard";
 import type { createClient } from "@/lib/supabase/server";
 import { hasAnyRole, hasRole } from "@/lib/users/permissions";
@@ -82,15 +83,15 @@ export function canChooseSalesReportRsm(user: InternalUser) {
   return hasAnyRole(user, ["Admin", "Management", "Sales Head", "Accounts"]);
 }
 
-async function loadRsmEntityScope(
+export async function loadRsmEntityScope(
   supabase: SupabaseClient,
   rsmUserId: string
 ) {
   const [dealers, leads, institutions, pilots] = await Promise.all([
-    supabase.from("dealers").select("id").eq("rsm_user_id", rsmUserId).is("deleted_at", null),
-    supabase.from("farmer_leads").select("id").eq("rsm_user_id", rsmUserId).is("deleted_at", null),
-    supabase.from("institutions").select("id").eq("rsm_user_id", rsmUserId).is("deleted_at", null),
-    supabase.from("pilots").select("id").eq("rsm_user_id", rsmUserId).is("deleted_at", null)
+    readAllRows(supabase.from("dealers").select("id").eq("rsm_user_id", rsmUserId).is("deleted_at", null).order("id")),
+    readAllRows(supabase.from("farmer_leads").select("id").eq("rsm_user_id", rsmUserId).is("deleted_at", null).order("id")),
+    readAllRows(supabase.from("institutions").select("id").eq("rsm_user_id", rsmUserId).is("deleted_at", null).order("id")),
+    readAllRows(supabase.from("pilots").select("id").eq("rsm_user_id", rsmUserId).is("deleted_at", null).order("id"))
   ]);
   const error = dealers.error || leads.error || institutions.error || pilots.error;
   if (error) throw error;
@@ -152,40 +153,42 @@ export async function loadSalesReport({
   supabase: SupabaseClient;
 }) {
   const range = salesFinancialYearRange(filters.financialYearStart);
-  const rsmScope = selectedRsmId
-    ? await loadRsmEntityScope(supabase, selectedRsmId)
-    : null;
-  const rows: SalesReportRow[] = [];
+  const scope = selectedRsmId ? loadRsmEntityScope(supabase, selectedRsmId) : Promise.resolve(null);
+  const [rsmScope, dispatches] = await Promise.all([scope, (async () => {
+    const rows: SalesReportRow[] = [];
 
-  for (let from = 0; ; from += 1000) {
-    let query = supabase
-      .from("dispatches")
-      .select("id,dispatch_code,dispatch_date,dispatch_status,dispatch_type,serial_number_snapshot,product_model,quantity,destination_name_snapshot,destination_state,payment_requirement_type,payment_confirmed_date,destination_dealer_id,destination_farmer_lead_id,destination_institution_id,destination_pilot_id,linked_dealer_id,linked_farmer_lead_id,linked_institution_id,linked_pilot_id")
-      .eq("payment_confirmed", true)
-      .in("dispatch_status", [...actualPrimarySaleStatuses])
-      .gte("dispatch_date", range.start)
-      .lt("dispatch_date", range.endExclusive)
-      .is("deleted_at", null)
-      .order("dispatch_date", { ascending: false })
-      .order("dispatch_code", { ascending: false });
+    for (let from = 0; ; from += 1000) {
+      let query = supabase
+        .from("dispatches")
+        .select("id,dispatch_code,dispatch_date,dispatch_status,dispatch_type,serial_number_snapshot,product_model,quantity,destination_name_snapshot,destination_state,payment_requirement_type,payment_confirmed_date,destination_dealer_id,destination_farmer_lead_id,destination_institution_id,destination_pilot_id,linked_dealer_id,linked_farmer_lead_id,linked_institution_id,linked_pilot_id")
+        .eq("payment_confirmed", true)
+        .in("dispatch_status", [...actualPrimarySaleStatuses])
+        .gte("dispatch_date", range.start)
+        .lt("dispatch_date", range.endExclusive)
+        .is("deleted_at", null)
+        .order("dispatch_date", { ascending: false })
+        .order("dispatch_code", { ascending: false })
+        .order("id");
 
-    if (filters.dispatchStatus && actualPrimarySaleStatuses.includes(filters.dispatchStatus as (typeof actualPrimarySaleStatuses)[number])) {
-      query = query.eq("dispatch_status", filters.dispatchStatus);
+      if (filters.dispatchStatus && actualPrimarySaleStatuses.includes(filters.dispatchStatus as (typeof actualPrimarySaleStatuses)[number])) {
+        query = query.eq("dispatch_status", filters.dispatchStatus);
+      }
+      if (filters.dispatchType) query = query.eq("dispatch_type", filters.dispatchType);
+      if (filters.state) query = query.eq("destination_state", filters.state);
+      if (filters.query) {
+        query = query.or(`dispatch_code.ilike.%${filters.query}%,serial_number_snapshot.ilike.%${filters.query}%,destination_name_snapshot.ilike.%${filters.query}%`);
+      }
+
+      const { data, error } = await query.range(from, from + 999);
+      if (error) throw error;
+      const batch = (data ?? []) as SalesReportRow[];
+      rows.push(...batch);
+      if (batch.length < 1000) break;
     }
-    if (filters.dispatchType) query = query.eq("dispatch_type", filters.dispatchType);
-    if (filters.state) query = query.eq("destination_state", filters.state);
-    if (filters.query) {
-      query = query.or(`dispatch_code.ilike.%${filters.query}%,serial_number_snapshot.ilike.%${filters.query}%,destination_name_snapshot.ilike.%${filters.query}%`);
-    }
 
-    const { data, error } = await query.range(from, from + 999);
-    if (error) throw error;
-    const batch = (data ?? []) as SalesReportRow[];
-    rows.push(...(rsmScope ? batch.filter((row) => matchesRsmScope(row, rsmScope)) : batch));
-    if (batch.length < 1000) break;
-  }
-
-  return rows;
+    return rows;
+  })()]);
+  return rsmScope ? dispatches.filter(row => matchesRsmScope(row, rsmScope)) : dispatches;
 }
 
 export function summarizeSalesReport(rows: SalesReportRow[]) {

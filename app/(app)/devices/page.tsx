@@ -1,3 +1,4 @@
+import { Suspense } from "react";
 import Link from "next/link";
 import {
   ClipboardList,
@@ -356,12 +357,6 @@ export default async function DevicesPage({ searchParams }: DevicesPageProps) {
   const cleanedSearch = searchValue(filters.q);
   const canExportCsv = canViewModule(currentUser, "inventory");
   const csvExportHref = exportLink("/devices/export", params);
-  let listLoadError: string | null = null;
-  let summaryLoadError: string | null = null;
-  let devices: Device[] = [];
-  let totalCount = 0;
-  let inventorySummary = emptyInventorySummary();
-
   let query = supabase
     .from("devices")
     .select(listSelectColumns, { count: "exact" })
@@ -401,339 +396,33 @@ export default async function DevicesPage({ searchParams }: DevicesPageProps) {
   );
   query = query.range(pagination.from, pagination.to);
 
-  const [listResult, summaryResult] = await Promise.allSettled([
-    timeAsync("devices list query", () => query),
-    timeAsync("inventory summary query", () =>
-      loadInventorySummary({ scope, supabase })
-    )
-  ]);
+  const summary = timeAsync("inventory summary query", () =>
+    loadInventorySummary({ scope, supabase })
+  ).catch((error: unknown) => {
+    logLoadError("summary", error);
+    return null;
+  });
+  const deviceList = (async () => {
+    let listLoadError: string | null = null;
+    let devices: Device[] = [];
+    let totalCount = 0;
 
-  if (listResult.status === "rejected") {
-    logLoadError("list", listResult.reason);
-    listLoadError = loadErrorMessage;
-  } else if (listResult.value.error) {
-    logLoadError("list", listResult.value.error);
-    listLoadError = loadErrorMessage;
-  } else {
-    devices = (listResult.value.data ?? []) as unknown as Device[];
-    totalCount = listResult.value.count ?? devices.length;
-  }
+    const [listResult] = await Promise.allSettled([
+      timeAsync("devices list query", () => query)
+    ]);
 
-  if (summaryResult.status === "rejected") {
-    logLoadError("summary", summaryResult.reason);
-    summaryLoadError = loadErrorMessage;
-  } else {
-    inventorySummary = summaryResult.value;
-  }
+    if (listResult.status === "rejected") {
+      logLoadError("list", listResult.reason);
+      listLoadError = loadErrorMessage;
+    } else if (listResult.value.error) {
+      logLoadError("list", listResult.value.error);
+      listLoadError = loadErrorMessage;
+    } else {
+      devices = (listResult.value.data ?? []) as unknown as Device[];
+      totalCount = listResult.value.count ?? devices.length;
+    }
 
-  logPerf("devices page total server render", startedAt);
-
-  return (
-    <section>
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
-        <PageHeader
-          eyebrow="Operations"
-          title="Inventory"
-          description="Track sale warehouse stock, pilot stock, devices in transit, dealer stock, farmer-held devices, installed devices, and individual device records."
-        />
-        {canExportCsv || canWrite ? (
-          <div className="flex flex-col gap-2 sm:flex-row">
-            {canExportCsv ? (
-              <Link
-                className="inline-flex min-h-10 items-center justify-center gap-2 rounded-md border border-slate-200 bg-white px-4 py-2 text-sm font-semibold text-slate-700 shadow-sm transition hover:bg-slate-50"
-                href={csvExportHref}
-                prefetch={false}
-              >
-                <Download className="h-4 w-4" aria-hidden="true" />
-                Export CSV
-              </Link>
-            ) : null}
-            {canWrite ? (
-              <>
-                <Link
-                  className="inline-flex min-h-10 items-center justify-center gap-2 rounded-md border border-slate-200 bg-white px-4 py-2 text-sm font-semibold text-slate-700 shadow-sm transition hover:bg-slate-50"
-                  href="/devices/import"
-                >
-                  <Upload className="h-4 w-4" aria-hidden="true" />
-                  Import CSV
-                </Link>
-                <Link
-                  className="inline-flex min-h-10 items-center justify-center gap-2 rounded-md bg-brand-600 px-4 py-2 text-sm font-semibold text-white shadow-sm transition hover:bg-brand-700"
-                  href="/devices/new"
-                >
-                  <Plus className="h-4 w-4" aria-hidden="true" />
-                  Add device
-                </Link>
-              </>
-            ) : null}
-          </div>
-        ) : null}
-      </div>
-
-      {paramValue(params.deleted) === "1" ? (
-        <p className="mt-6 rounded-md border border-emerald-200 bg-emerald-50 p-3 text-sm font-medium text-emerald-800">
-          The unused device was removed from active inventory.
-        </p>
-      ) : null}
-
-      {summaryLoadError ? (
-        <div className="mt-6 rounded-lg border border-red-200 bg-red-50 p-4 text-sm font-medium text-red-800">
-          {summaryLoadError}
-        </div>
-      ) : (
-        <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4 2xl:grid-cols-7">
-          <InventorySummaryCard
-            breakdown={inventorySummary.warehouse}
-            icon={Warehouse}
-            label="Sale Warehouse Stock"
-            value={sumProductCounts(inventorySummary.warehouse)}
-          />
-          <InventorySummaryCard
-            breakdown={inventorySummary.pilotWarehouse}
-            icon={PackageOpen}
-            label="Pilot Stock in Warehouse"
-            value={sumProductCounts(inventorySummary.pilotWarehouse)}
-          />
-          <InventorySummaryCard
-            breakdown={inventorySummary.pilotOut}
-            icon={ClipboardList}
-            label="Pilot Stock Out"
-            value={sumProductCounts(inventorySummary.pilotOut)}
-          />
-          <InventorySummaryCard
-            breakdown={inventorySummary.inTransit}
-            icon={Truck}
-            label="In Transit"
-            value={sumProductCounts(inventorySummary.inTransit)}
-          />
-          <InventorySummaryCard
-            breakdown={inventorySummary.dealer}
-            icon={Store}
-            label="Dealer Stock"
-            value={sumProductCounts(inventorySummary.dealer)}
-          />
-          <InventorySummaryCard
-            breakdown={inventorySummary.withFarmer}
-            icon={Users}
-            label="With Farmers"
-            value={sumProductCounts(inventorySummary.withFarmer)}
-          />
-          <InventorySummaryCard
-            breakdown={inventorySummary.installed}
-            icon={PackageCheck}
-            label="Installed Devices"
-            value={sumProductCounts(inventorySummary.installed)}
-          />
-        </div>
-      )}
-
-      {!summaryLoadError ? (
-        <section className="mt-6 rounded-lg border border-slate-200 bg-white shadow-sm">
-          <div className="border-b border-slate-200 px-4 py-3">
-            <h2 className="text-base font-semibold text-slate-950">
-              Product summary
-            </h2>
-          </div>
-          <div className="hidden overflow-x-auto md:block">
-            <table className="w-full min-w-[72rem] text-left text-sm">
-              <thead className="bg-slate-50 text-xs font-semibold uppercase tracking-wide text-slate-500">
-                <tr>
-                  <th className="px-4 py-3">Device Model</th>
-                  {inventorySummaryColumns.map((column) => (
-                    <th className="px-4 py-3 text-right" key={column.key}>
-                      {column.label}
-                    </th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-200">
-                {productModels.map((product) => (
-                  <tr key={product}>
-                    <td className="px-4 py-3 font-semibold text-slate-950">
-                      {product}
-                    </td>
-                    {inventorySummaryColumns.map((column) => (
-                      <td
-                        className="px-4 py-3 text-right text-slate-700"
-                        key={column.key}
-                      >
-                        {inventorySummary[column.key][product]}
-                      </td>
-                    ))}
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-          <div className="divide-y divide-slate-200 md:hidden">
-            {productModels.map((product) => (
-              <article className="p-4" key={product}>
-                <h3 className="text-base font-semibold text-slate-950">
-                  {product}
-                </h3>
-                <dl className="mt-3 grid grid-cols-2 gap-3 text-sm">
-                  {inventorySummaryColumns.map((column) => (
-                    <div key={column.key}>
-                      <dt className="text-slate-400">{column.label}</dt>
-                      <dd className="mt-1 font-semibold text-slate-700">
-                        {inventorySummary[column.key][product]}
-                      </dd>
-                    </div>
-                  ))}
-                </dl>
-              </article>
-            ))}
-          </div>
-        </section>
-      ) : null}
-
-      <LiveFilterForm
-        className="mt-6 rounded-lg border border-slate-200 bg-white p-4 shadow-sm"
-      >
-        <div className="flex items-center gap-2 text-sm font-semibold text-slate-950">
-          <SlidersHorizontal className="h-4 w-4" aria-hidden="true" />
-          Filters
-        </div>
-        <p className="mt-1 text-xs text-slate-500">
-          Export CSV downloads the Inventory records currently visible to your
-          role using these filters.
-        </p>
-
-        <div className="mt-4 grid gap-3 md:grid-cols-2 xl:grid-cols-4">
-          <label className="md:col-span-2">
-            <span className="mb-1.5 block text-sm font-medium text-slate-700">
-              Search
-            </span>
-            <span className="relative block">
-              <Search
-                className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400"
-                aria-hidden="true"
-              />
-              <input
-                className="h-10 w-full rounded-md border border-slate-300 bg-white pl-9 pr-3 text-sm text-slate-950 outline-none transition placeholder:text-slate-400 focus:border-brand-600 focus:ring-2 focus:ring-brand-100"
-                defaultValue={filters.q}
-                name="q"
-                placeholder="Serial number, device code, holder name"
-                type="search"
-              />
-            </span>
-          </label>
-
-          <label>
-            <span className="mb-1.5 block text-sm font-medium text-slate-700">
-              Product model
-            </span>
-            <select
-              className="h-10 w-full rounded-md border border-slate-300 bg-white px-3 text-sm text-slate-950 outline-none focus:border-brand-600 focus:ring-2 focus:ring-brand-100"
-              defaultValue={filters.product_model}
-              name="product_model"
-            >
-              <option value="">All models</option>
-              {productModelOptions.map((option) => (
-                <option key={option.value} value={option.value}>
-                  {option.label}
-                </option>
-              ))}
-            </select>
-          </label>
-
-          <label>
-            <span className="mb-1.5 block text-sm font-medium text-slate-700">
-              Device pool
-            </span>
-            <select
-              className="h-10 w-full rounded-md border border-slate-300 bg-white px-3 text-sm text-slate-950 outline-none focus:border-brand-600 focus:ring-2 focus:ring-brand-100"
-              defaultValue={filters.inventory_pool}
-              name="inventory_pool"
-            >
-              <option value="">All pools</option>
-              {inventoryPoolOptions.map((option) => (
-                <option key={option.value} value={option.value}>
-                  {option.label}
-                </option>
-              ))}
-            </select>
-          </label>
-
-          <label>
-            <span className="mb-1.5 block text-sm font-medium text-slate-700">
-              Device status
-            </span>
-            <select
-              className="h-10 w-full rounded-md border border-slate-300 bg-white px-3 text-sm text-slate-950 outline-none focus:border-brand-600 focus:ring-2 focus:ring-brand-100"
-              defaultValue={filters.device_status}
-              name="device_status"
-            >
-              <option value="">All statuses</option>
-              {deviceStatusOptions.map((option) => (
-                <option key={option.value} value={option.value}>
-                  {option.label}
-                </option>
-              ))}
-            </select>
-          </label>
-
-          <label>
-            <span className="mb-1.5 block text-sm font-medium text-slate-700">
-              Holder type
-            </span>
-            <select
-              className="h-10 w-full rounded-md border border-slate-300 bg-white px-3 text-sm text-slate-950 outline-none focus:border-brand-600 focus:ring-2 focus:ring-brand-100"
-              defaultValue={filters.current_holder_type}
-              name="current_holder_type"
-            >
-              <option value="">All holder types</option>
-              {holderTypeOptions.map((option) => (
-                <option key={option.value} value={option.value}>
-                  {option.label}
-                </option>
-              ))}
-            </select>
-          </label>
-
-          <label>
-            <span className="mb-1.5 block text-sm font-medium text-slate-700">
-              Current state
-            </span>
-            <select
-              className="h-10 w-full rounded-md border border-slate-300 bg-white px-3 text-sm text-slate-950 outline-none focus:border-brand-600 focus:ring-2 focus:ring-brand-100"
-              data-clear-fields="current_district"
-              defaultValue={filters.current_state}
-              name="current_state"
-            >
-              <option value="">All states</option>
-              {INDIAN_STATES_AND_UTS.map((state) => (
-                <option key={state} value={state}>
-                  {state}
-                </option>
-              ))}
-            </select>
-          </label>
-
-          <label>
-            <span className="mb-1.5 block text-sm font-medium text-slate-700">
-              Current district
-            </span>
-            <input
-              className="h-10 w-full rounded-md border border-slate-300 bg-white px-3 text-sm text-slate-950 outline-none transition placeholder:text-slate-400 focus:border-brand-600 focus:ring-2 focus:ring-brand-100"
-              defaultValue={filters.current_district}
-              name="current_district"
-              placeholder="District"
-              type="text"
-            />
-          </label>
-        </div>
-
-        <div className="mt-4 flex flex-col-reverse gap-3 sm:flex-row sm:items-center sm:justify-between">
-          <Link
-            className="inline-flex min-h-10 items-center justify-center rounded-md border border-slate-200 bg-white px-4 py-2 text-sm font-semibold text-slate-700 shadow-sm hover:bg-slate-50"
-            href="/devices"
-          >
-            Reset
-          </Link>
-        </div>
-      </LiveFilterForm>
-
+    return (
       <div className="mt-6 rounded-lg border border-slate-200 bg-white shadow-sm">
         <div className="flex items-center justify-between gap-3 border-b border-slate-200 px-4 py-3">
           <h2 className="text-base font-semibold text-slate-950">
@@ -912,6 +601,324 @@ export default async function DevicesPage({ searchParams }: DevicesPageProps) {
           />
         ) : null}
       </div>
+    );
+  })();
+
+  logPerf("devices page shell", startedAt);
+
+  const summaryCards = (async () => {
+    const inventorySummary = await summary;
+    if (!inventorySummary) return <p role="alert">Inventory summary unavailable. Refresh to retry.</p>;
+    return (
+      <>
+        <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4 2xl:grid-cols-7">
+          <InventorySummaryCard
+            breakdown={inventorySummary.warehouse}
+            icon={Warehouse}
+            label="Sale Warehouse Stock"
+            value={sumProductCounts(inventorySummary.warehouse)}
+          />
+          <InventorySummaryCard
+            breakdown={inventorySummary.pilotWarehouse}
+            icon={PackageOpen}
+            label="Pilot Stock in Warehouse"
+            value={sumProductCounts(inventorySummary.pilotWarehouse)}
+          />
+          <InventorySummaryCard
+            breakdown={inventorySummary.pilotOut}
+            icon={ClipboardList}
+            label="Pilot Stock Out"
+            value={sumProductCounts(inventorySummary.pilotOut)}
+          />
+          <InventorySummaryCard
+            breakdown={inventorySummary.inTransit}
+            icon={Truck}
+            label="In Transit"
+            value={sumProductCounts(inventorySummary.inTransit)}
+          />
+          <InventorySummaryCard
+            breakdown={inventorySummary.dealer}
+            icon={Store}
+            label="Dealer Stock"
+            value={sumProductCounts(inventorySummary.dealer)}
+          />
+          <InventorySummaryCard
+            breakdown={inventorySummary.withFarmer}
+            icon={Users}
+            label="With Farmers"
+            value={sumProductCounts(inventorySummary.withFarmer)}
+          />
+          <InventorySummaryCard
+            breakdown={inventorySummary.installed}
+            icon={PackageCheck}
+            label="Installed Devices"
+            value={sumProductCounts(inventorySummary.installed)}
+          />
+        </div>
+
+        <section className="mt-6 rounded-lg border border-slate-200 bg-white shadow-sm">
+          <div className="border-b border-slate-200 px-4 py-3">
+            <h2 className="text-base font-semibold text-slate-950">
+              Product summary
+            </h2>
+          </div>
+          <div className="hidden overflow-x-auto md:block">
+            <table className="w-full min-w-[72rem] text-left text-sm">
+              <thead className="bg-slate-50 text-xs font-semibold uppercase tracking-wide text-slate-500">
+                <tr>
+                  <th className="px-4 py-3">Device Model</th>
+                  {inventorySummaryColumns.map((column) => (
+                    <th className="px-4 py-3 text-right" key={column.key}>
+                      {column.label}
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-200">
+                {productModels.map((product) => (
+                  <tr key={product}>
+                    <td className="px-4 py-3 font-semibold text-slate-950">
+                      {product}
+                    </td>
+                    {inventorySummaryColumns.map((column) => (
+                      <td
+                        className="px-4 py-3 text-right text-slate-700"
+                        key={column.key}
+                      >
+                        {inventorySummary[column.key][product]}
+                      </td>
+                    ))}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <div className="divide-y divide-slate-200 md:hidden">
+            {productModels.map((product) => (
+              <article className="p-4" key={product}>
+                <h3 className="text-base font-semibold text-slate-950">
+                  {product}
+                </h3>
+                <dl className="mt-3 grid grid-cols-2 gap-3 text-sm">
+                  {inventorySummaryColumns.map((column) => (
+                    <div key={column.key}>
+                      <dt className="text-slate-400">{column.label}</dt>
+                      <dd className="mt-1 font-semibold text-slate-700">
+                        {inventorySummary[column.key][product]}
+                      </dd>
+                    </div>
+                  ))}
+                </dl>
+              </article>
+            ))}
+          </div>
+        </section>
+      </>
+    );
+  })();
+
+  return (
+    <section>
+      <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
+        <PageHeader
+          eyebrow="Operations"
+          title="Inventory"
+          description="Track sale warehouse stock, pilot stock, devices in transit, dealer stock, farmer-held devices, installed devices, and individual device records."
+        />
+        {canExportCsv || canWrite ? (
+          <div className="flex flex-col gap-2 sm:flex-row">
+            {canExportCsv ? (
+              <Link
+                className="inline-flex min-h-10 items-center justify-center gap-2 rounded-md border border-slate-200 bg-white px-4 py-2 text-sm font-semibold text-slate-700 shadow-sm transition hover:bg-slate-50"
+                href={csvExportHref}
+                prefetch={false}
+              >
+                <Download className="h-4 w-4" aria-hidden="true" />
+                Export CSV
+              </Link>
+            ) : null}
+            {canWrite ? (
+              <>
+                <Link
+                  className="inline-flex min-h-10 items-center justify-center gap-2 rounded-md border border-slate-200 bg-white px-4 py-2 text-sm font-semibold text-slate-700 shadow-sm transition hover:bg-slate-50"
+                  href="/devices/import"
+                >
+                  <Upload className="h-4 w-4" aria-hidden="true" />
+                  Import CSV
+                </Link>
+                <Link
+                  className="inline-flex min-h-10 items-center justify-center gap-2 rounded-md bg-brand-600 px-4 py-2 text-sm font-semibold text-white shadow-sm transition hover:bg-brand-700"
+                  href="/devices/new"
+                >
+                  <Plus className="h-4 w-4" aria-hidden="true" />
+                  Add device
+                </Link>
+              </>
+            ) : null}
+          </div>
+        ) : null}
+      </div>
+
+      {paramValue(params.deleted) === "1" ? (
+        <p className="mt-6 rounded-md border border-emerald-200 bg-emerald-50 p-3 text-sm font-medium text-emerald-800">
+          The unused device was removed from active inventory.
+        </p>
+      ) : null}
+
+      <Suspense key={JSON.stringify(params)} fallback={<p role="status" className="my-4 text-sm text-slate-500">Loading inventory summary…</p>}>
+        {summaryCards}
+      </Suspense>
+
+      <LiveFilterForm
+        className="mt-6 rounded-lg border border-slate-200 bg-white p-4 shadow-sm"
+      >
+        <div className="flex items-center gap-2 text-sm font-semibold text-slate-950">
+          <SlidersHorizontal className="h-4 w-4" aria-hidden="true" />
+          Filters
+        </div>
+        <p className="mt-1 text-xs text-slate-500">
+          Export CSV downloads the Inventory records currently visible to your
+          role using these filters.
+        </p>
+
+        <div className="mt-4 grid gap-3 md:grid-cols-2 xl:grid-cols-4">
+          <label className="md:col-span-2">
+            <span className="mb-1.5 block text-sm font-medium text-slate-700">
+              Search
+            </span>
+            <span className="relative block">
+              <Search
+                className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400"
+                aria-hidden="true"
+              />
+              <input
+                className="h-10 w-full rounded-md border border-slate-300 bg-white pl-9 pr-3 text-sm text-slate-950 outline-none transition placeholder:text-slate-400 focus:border-brand-600 focus:ring-2 focus:ring-brand-100"
+                defaultValue={filters.q}
+                name="q"
+                placeholder="Serial number, device code, holder name"
+                type="search"
+              />
+            </span>
+          </label>
+
+          <label>
+            <span className="mb-1.5 block text-sm font-medium text-slate-700">
+              Product model
+            </span>
+            <select
+              className="h-10 w-full rounded-md border border-slate-300 bg-white px-3 text-sm text-slate-950 outline-none focus:border-brand-600 focus:ring-2 focus:ring-brand-100"
+              defaultValue={filters.product_model}
+              name="product_model"
+            >
+              <option value="">All models</option>
+              {productModelOptions.map((option) => (
+                <option key={option.value} value={option.value}>
+                  {option.label}
+                </option>
+              ))}
+            </select>
+          </label>
+
+          <label>
+            <span className="mb-1.5 block text-sm font-medium text-slate-700">
+              Device pool
+            </span>
+            <select
+              className="h-10 w-full rounded-md border border-slate-300 bg-white px-3 text-sm text-slate-950 outline-none focus:border-brand-600 focus:ring-2 focus:ring-brand-100"
+              defaultValue={filters.inventory_pool}
+              name="inventory_pool"
+            >
+              <option value="">All pools</option>
+              {inventoryPoolOptions.map((option) => (
+                <option key={option.value} value={option.value}>
+                  {option.label}
+                </option>
+              ))}
+            </select>
+          </label>
+
+          <label>
+            <span className="mb-1.5 block text-sm font-medium text-slate-700">
+              Device status
+            </span>
+            <select
+              className="h-10 w-full rounded-md border border-slate-300 bg-white px-3 text-sm text-slate-950 outline-none focus:border-brand-600 focus:ring-2 focus:ring-brand-100"
+              defaultValue={filters.device_status}
+              name="device_status"
+            >
+              <option value="">All statuses</option>
+              {deviceStatusOptions.map((option) => (
+                <option key={option.value} value={option.value}>
+                  {option.label}
+                </option>
+              ))}
+            </select>
+          </label>
+
+          <label>
+            <span className="mb-1.5 block text-sm font-medium text-slate-700">
+              Holder type
+            </span>
+            <select
+              className="h-10 w-full rounded-md border border-slate-300 bg-white px-3 text-sm text-slate-950 outline-none focus:border-brand-600 focus:ring-2 focus:ring-brand-100"
+              defaultValue={filters.current_holder_type}
+              name="current_holder_type"
+            >
+              <option value="">All holder types</option>
+              {holderTypeOptions.map((option) => (
+                <option key={option.value} value={option.value}>
+                  {option.label}
+                </option>
+              ))}
+            </select>
+          </label>
+
+          <label>
+            <span className="mb-1.5 block text-sm font-medium text-slate-700">
+              Current state
+            </span>
+            <select
+              className="h-10 w-full rounded-md border border-slate-300 bg-white px-3 text-sm text-slate-950 outline-none focus:border-brand-600 focus:ring-2 focus:ring-brand-100"
+              data-clear-fields="current_district"
+              defaultValue={filters.current_state}
+              name="current_state"
+            >
+              <option value="">All states</option>
+              {INDIAN_STATES_AND_UTS.map((state) => (
+                <option key={state} value={state}>
+                  {state}
+                </option>
+              ))}
+            </select>
+          </label>
+
+          <label>
+            <span className="mb-1.5 block text-sm font-medium text-slate-700">
+              Current district
+            </span>
+            <input
+              className="h-10 w-full rounded-md border border-slate-300 bg-white px-3 text-sm text-slate-950 outline-none transition placeholder:text-slate-400 focus:border-brand-600 focus:ring-2 focus:ring-brand-100"
+              defaultValue={filters.current_district}
+              name="current_district"
+              placeholder="District"
+              type="text"
+            />
+          </label>
+        </div>
+
+        <div className="mt-4 flex flex-col-reverse gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <Link
+            className="inline-flex min-h-10 items-center justify-center rounded-md border border-slate-200 bg-white px-4 py-2 text-sm font-semibold text-slate-700 shadow-sm hover:bg-slate-50"
+            href="/devices"
+          >
+            Reset
+          </Link>
+        </div>
+      </LiveFilterForm>
+
+      <Suspense key={JSON.stringify(["devices", params])} fallback={<p role="status">Loading devices…</p>}>
+        {deviceList}
+      </Suspense>
     </section>
   );
 }

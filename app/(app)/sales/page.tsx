@@ -1,3 +1,8 @@
+import { readAllRows } from "@/lib/supabase/read-all-rows";
+import { readDealerBatches } from "@/lib/dealers/read-batches";
+import { NumberedPagination } from "@/components/pagination/numbered-pagination";
+import { getPageNumber, getPaginationRange } from "@/lib/pagination";
+import { loadRsmEntityScope } from "@/lib/sales/report";
 import Link from "next/link";
 import {
   ArrowRight,
@@ -246,51 +251,6 @@ function dispatchMatchesRsmScope(row: DispatchRow, scope: RsmEntityScope) {
   );
 }
 
-async function loadRsmEntityScope(
-  supabase: Awaited<ReturnType<typeof createClient>>,
-  rsmUserId: string
-) {
-  const [dealerResult, leadResult, institutionResult, pilotResult] =
-    await Promise.all([
-      supabase
-        .from("dealers")
-        .select("id")
-        .eq("rsm_user_id", rsmUserId)
-        .is("deleted_at", null),
-      supabase
-        .from("farmer_leads")
-        .select("id")
-        .eq("rsm_user_id", rsmUserId)
-        .is("deleted_at", null),
-      supabase
-        .from("institutions")
-        .select("id")
-        .eq("rsm_user_id", rsmUserId)
-        .is("deleted_at", null),
-      supabase
-        .from("pilots")
-        .select("id")
-        .eq("rsm_user_id", rsmUserId)
-        .is("deleted_at", null)
-    ]);
-
-  const error =
-    dealerResult.error ||
-    leadResult.error ||
-    institutionResult.error ||
-    pilotResult.error;
-  if (error) throw error;
-
-  return {
-    dealerIds: new Set((dealerResult.data ?? []).map((row) => row.id)),
-    farmerLeadIds: new Set((leadResult.data ?? []).map((row) => row.id)),
-    institutionIds: new Set(
-      (institutionResult.data ?? []).map((row) => row.id)
-    ),
-    pilotIds: new Set((pilotResult.data ?? []).map((row) => row.id))
-  } satisfies RsmEntityScope;
-}
-
 async function loadPrimaryDispatches(
   supabase: Awaited<ReturnType<typeof createClient>>,
   rsmScope: RsmEntityScope | null
@@ -339,6 +299,7 @@ async function loadSecondarySales(
       .gte("sale_date", start)
       .lt("sale_date", endExclusive)
       .order("sale_date", { ascending: true })
+      .order("id")
       .range(from, from + 999);
 
     if (error) throw error;
@@ -382,11 +343,14 @@ export default async function SalesPage({ searchParams }: SalesPageProps) {
   ]);
   const requestedRsmId = paramValue(params, "rsm_user_id");
 
-  const { data: userData, error: userError } = await supabase
+  const [scope, { data: userData, error: userError }] = await Promise.all([
+    dealerScope(supabase, currentUser),
+    supabase
     .from("users")
     .select("id,full_name,role,secondary_role,state")
     .eq("is_active", true)
-    .order("full_name", { ascending: true });
+    .order("full_name", { ascending: true })
+  ]);
   if (userError) throw userError;
 
   const rsms = ((userData ?? []) as RsmUser[]).filter((user) =>
@@ -398,7 +362,7 @@ export default async function SalesPage({ searchParams }: SalesPageProps) {
       ? requestedRsmId
       : "";
   const selectedRsm = rsms.find((rsm) => rsm.id === selectedRsmId);
-  const scope = await dealerScope(supabase, currentUser);
+
 
   let dealerQuery = supabase
     .from("dealers")
@@ -411,7 +375,7 @@ export default async function SalesPage({ searchParams }: SalesPageProps) {
   if (selectedRsmId) dealerQuery = dealerQuery.eq("rsm_user_id", selectedRsmId);
 
   const [dealerResult, rsmEntityScope] = await Promise.all([
-    dealerQuery,
+    readAllRows(dealerQuery.order("id")),
     selectedRsmId
       ? loadRsmEntityScope(supabase, selectedRsmId)
       : Promise.resolve(null)
@@ -446,16 +410,17 @@ export default async function SalesPage({ searchParams }: SalesPageProps) {
 
   const [targetResult, dispatchRows, secondaryRows, pendingResult, currentStock] =
     await Promise.all([
-      targetQuery,
+      readAllRows(targetQuery.order("id")),
       loadPrimaryDispatches(supabase, rsmEntityScope),
-      loadSecondarySales(
+      readDealerBatches(dealerIds, (dealerIds) => loadSecondarySales(
         supabase,
         dealerIds,
         range.start,
         range.endExclusive
-      ),
+      )),
       pendingTargetQuery,
-      loadCurrentDealerStockCount(supabase, dealerIds)
+      readDealerBatches(dealerIds, async ids => [await loadCurrentDealerStockCount(supabase, ids)])
+        .then(counts => counts.reduce((sum, n) => sum + n, 0))
     ]);
 
   if (targetResult.error) throw targetResult.error;
@@ -470,6 +435,7 @@ export default async function SalesPage({ searchParams }: SalesPageProps) {
     secondaryRows,
     fyStart
   );
+  const pagination = getPaginationRange(getPageNumber(params.page));
   const plannedTotal = planned.reduce((sum, count) => sum + count, 0);
   const actualTotal = actual.reduce((sum, count) => sum + count, 0);
   const secondaryTotal = dealerSecondary.reduce(
@@ -629,7 +595,7 @@ export default async function SalesPage({ searchParams }: SalesPageProps) {
             </thead>
             <tbody className="divide-y divide-slate-100">
               {dealerSecondary.length ? (
-                dealerSecondary.map((dealer) => (
+                dealerSecondary.slice(pagination.from, pagination.to + 1).map((dealer) => (
                   <tr key={dealer.id}>
                     <th className="sticky left-0 bg-white px-4 py-3 font-medium text-slate-900">
                       {dealer.dealerName}
@@ -654,6 +620,9 @@ export default async function SalesPage({ searchParams }: SalesPageProps) {
             </tbody>
           </table>
         </div>
+        {dealerSecondary.length > pagination.pageSize && (
+          <NumberedPagination basePath="/sales" label="dealers" page={pagination.page} pageSize={pagination.pageSize} searchParams={params} totalCount={dealerSecondary.length} />
+        )}
       </div>
 
       <div className="mt-8 grid gap-4 md:grid-cols-3">

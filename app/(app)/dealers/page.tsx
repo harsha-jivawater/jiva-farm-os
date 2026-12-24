@@ -1,3 +1,4 @@
+import { readAllRows } from "@/lib/supabase/read-all-rows";
 import Link from "next/link";
 import {
   Award,
@@ -250,7 +251,7 @@ export default async function DealersPage({ searchParams }: DealersPageProps) {
       ? DISTRICTS_BY_STATE[filters.state as keyof typeof DISTRICTS_BY_STATE]
       : [];
 
-  const [{ data: users }, { data: regions }] = await timeAsync(
+  const loadOptions = () => timeAsync(
     "dealers filter option queries",
     () =>
       Promise.all([
@@ -269,7 +270,7 @@ export default async function DealersPage({ searchParams }: DealersPageProps) {
   let query = supabase
     .from("dealers")
     .select(listSelectColumns, { count: "exact" })
-    .order("created_at", { ascending: false });
+    .order("created_at", { ascending: false }).order("id");
 
   query =
     recordState === "deleted"
@@ -323,60 +324,67 @@ export default async function DealersPage({ searchParams }: DealersPageProps) {
 
   query = query.range(pagination.from, pagination.to);
 
-  const { data, error, count } = await timeAsync(
-    "dealers list query",
-    () => query
-  );
+  const [[{ data: users }, { data: regions }], { data, error, count }] = await Promise.all([
+    loadOptions(),
+    timeAsync("dealers list query", () => query)
+  ]);
   const dealers = (data ?? []) as unknown as Dealer[];
   const totalCount = count ?? dealers.length;
   const dealerIds = dealers.map((dealer) => dealer.id);
+  const monthRange = currentMonthRange();
   const monthStart = new Date();
   monthStart.setDate(1);
   const monthStartDate = monthStart.toISOString().slice(0, 10);
 
-  const [
-    { data: secondarySales },
-    { data: stockDevices },
-    { data: installations },
-    { data: dispatches }
-  ] =
+  const related =
     await timeAsync("dealers related count queries", () =>
       Promise.all([
         dealerIds.length
-          ? supabase
+          ? readAllRows(supabase
               .from("secondary_sales")
               .select("dealer_id, sale_date, sale_status")
               .in("dealer_id", dealerIds)
               .eq("sale_status", "Confirmed")
-          : Promise.resolve({ data: [] }),
+              .gte("sale_date", monthRange.start).lte("sale_date", monthRange.end)
+              .order("id"))
+          : Promise.resolve({ data: [], error: null }),
         dealerIds.length
-          ? supabase
+          ? readAllRows(supabase
               .from("devices")
               .select("id, current_holder_id")
               .eq("current_holder_type", "Dealer")
               .in("current_holder_id", dealerIds)
               .is("deleted_at", null)
-          : Promise.resolve({ data: [] }),
+              .order("id"))
+          : Promise.resolve({ data: [], error: null }),
         dealerIds.length
-          ? supabase
+          ? readAllRows(supabase
               .from("installations")
               .select(
                 "id, dealer_id, installation_date, installation_status, installation_type"
               )
               .in("dealer_id", dealerIds)
+              .gte("installation_date", monthRange.start).lte("installation_date", monthRange.end)
               .is("deleted_at", null)
-          : Promise.resolve({ data: [] }),
+              .order("id"))
+          : Promise.resolve({ data: [], error: null }),
         dealerIds.length
-          ? supabase
+          ? readAllRows(supabase
               .from("dispatches")
               .select("id, destination_dealer_id")
               .eq("destination_type", "Dealer")
               .in("destination_dealer_id", dealerIds)
               .gte("dispatch_date", monthStartDate)
               .is("deleted_at", null)
-          : Promise.resolve({ data: [] })
+              .order("id"))
+          : Promise.resolve({ data: [], error: null })
       ])
     );
+
+  for (const result of related) {
+    if (result.error) throw result.error;
+  }
+  const [{ data: secondarySales }, { data: stockDevices }, { data: installations }, { data: dispatches }] = related;
 
   const stockCounts = countById(
     (stockDevices ?? []) as Pick<Device, "id" | "current_holder_id">[],
@@ -386,7 +394,7 @@ export default async function DealersPage({ searchParams }: DealersPageProps) {
     (dispatches ?? []) as Pick<Dispatch, "id" | "destination_dealer_id">[],
     (dispatch) => dispatch.destination_dealer_id
   );
-  const monthRange = currentMonthRange();
+
   const secondarySalesByDealer = (
     (secondarySales ?? []) as DealerSecondarySale[]
   ).reduce<Record<string, DealerSecondarySale[]>>((acc, sale) => {
@@ -507,8 +515,10 @@ export default async function DealersPage({ searchParams }: DealersPageProps) {
       ) : null}
 
       {recordState === "active" ? (
+        <>
+        {totalCount > pagination.pageSize && <p className="mb-3 text-sm text-slate-600">Total Dealers covers all matches. The other figures cover this page only.</p>}
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        <KpiCard icon={Store} label="Total Dealers" value={dealerRows.length} />
+        <KpiCard icon={Store} label="Total Dealers" value={totalCount} />
         <KpiCard
           icon={CheckCircle2}
           label="Active Dealers"
@@ -541,6 +551,7 @@ export default async function DealersPage({ searchParams }: DealersPageProps) {
           value={issueReportedInstallationCount}
         />
         </div>
+        </>
       ) : null}
 
       <LiveFilterForm

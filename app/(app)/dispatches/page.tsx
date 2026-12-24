@@ -1,3 +1,4 @@
+import { Suspense } from "react";
 import Link from "next/link";
 import {
   CheckCircle2,
@@ -248,14 +249,6 @@ export default async function DispatchesPage({
   let loadError: string | null = null;
   let dispatches: Dispatch[] = [];
   let totalCount = 0;
-  let totalDispatches = 0;
-  let pendingPayment = 0;
-  let approvedForDispatch = 0;
-  let dispatchedCount = 0;
-  let delivered = 0;
-  let dealerStockDispatches = 0;
-  let pilotDispatches = 0;
-
   function buildDispatchQuery({
     columns,
     head = false,
@@ -271,7 +264,7 @@ export default async function DispatchesPage({
       .is("deleted_at", null);
 
     if (ordered) {
-      query = query.order("created_at", { ascending: false });
+      query = query.order("created_at", { ascending: false }).order("id");
     }
 
     if (scope.noRecords) {
@@ -372,7 +365,12 @@ export default async function DispatchesPage({
 
     dispatches = (data ?? []) as unknown as Dispatch[];
     totalCount = count ?? dispatches.length;
-    totalDispatches = totalCount;
+  } catch (error) {
+    logLoadError(error);
+    loadError = loadErrorMessage;
+  }
+
+  const summaryCards = loadError ? null : (async () => {
 
     const [
       pendingPaymentResult,
@@ -424,16 +422,44 @@ export default async function DispatchesPage({
       }
     }
 
-    pendingPayment = pendingPaymentResult.count ?? 0;
-    approvedForDispatch = approvedForDispatchResult.count ?? 0;
-    dispatchedCount = dispatchedCountResult.count ?? 0;
-    delivered = deliveredResult.count ?? 0;
-    dealerStockDispatches = dealerStockDispatchesResult.count ?? 0;
-    pilotDispatches = pilotDispatchesResult.count ?? 0;
-  } catch (error) {
+    const pendingPayment = pendingPaymentResult.count ?? 0;
+    const approvedForDispatch = approvedForDispatchResult.count ?? 0;
+    const dispatchedCount = dispatchedCountResult.count ?? 0;
+    const delivered = deliveredResult.count ?? 0;
+    const dealerStockDispatches = dealerStockDispatchesResult.count ?? 0;
+    const pilotDispatches = pilotDispatchesResult.count ?? 0;
+    return (
+        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-7">
+          <KpiCard icon={Truck} label="Total Dispatches" value={totalCount} />
+          <KpiCard
+            href="/dispatches?dispatch_type=Dealer%20Stock%20Dispatch&payment_requirement_type=Payment%20Required&payment_confirmed=false"
+            icon={CircleDollarSign}
+            label="Dealer Payment Pending"
+            value={pendingPayment}
+          />
+          <KpiCard
+            icon={CheckCircle2}
+            label="Approved for Dispatch"
+            value={approvedForDispatch}
+          />
+          <KpiCard icon={Send} label="Dispatched" value={dispatchedCount} />
+          <KpiCard icon={PackageCheck} label="Delivered" value={delivered} />
+          <KpiCard
+            icon={Truck}
+            label="Dealer Stock Dispatches"
+            value={dealerStockDispatches}
+          />
+          <KpiCard
+            icon={PackageCheck}
+            label="Pilot Dispatches"
+            value={pilotDispatches}
+          />
+        </div>
+    );
+  })().catch((error: unknown) => {
     logLoadError(error);
-    loadError = loadErrorMessage;
-  }
+    return <p role="alert">Dispatch counts unavailable. Refresh to retry.</p>;
+  });
 
   const dealerGroupActions = Array.from(
     dispatches.reduce(
@@ -501,32 +527,9 @@ export default async function DispatchesPage({
           {loadError}
         </div>
       ) : (
-        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-7">
-          <KpiCard icon={Truck} label="Total Dispatches" value={totalDispatches} />
-          <KpiCard
-            href="/dispatches?dispatch_type=Dealer%20Stock%20Dispatch&payment_requirement_type=Payment%20Required&payment_confirmed=false"
-            icon={CircleDollarSign}
-            label="Dealer Payment Pending"
-            value={pendingPayment}
-          />
-          <KpiCard
-            icon={CheckCircle2}
-            label="Approved for Dispatch"
-            value={approvedForDispatch}
-          />
-          <KpiCard icon={Send} label="Dispatched" value={dispatchedCount} />
-          <KpiCard icon={PackageCheck} label="Delivered" value={delivered} />
-          <KpiCard
-            icon={Truck}
-            label="Dealer Stock Dispatches"
-            value={dealerStockDispatches}
-          />
-          <KpiCard
-            icon={PackageCheck}
-            label="Pilot Dispatches"
-            value={pilotDispatches}
-          />
-        </div>
+        <Suspense key={JSON.stringify(params)} fallback={<p role="status">Loading dispatch counts…</p>}>
+          {summaryCards}
+        </Suspense>
       )}
 
       {Number.isFinite(createdCount) && createdCount > 0 ? (

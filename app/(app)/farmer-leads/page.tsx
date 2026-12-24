@@ -1,3 +1,4 @@
+import { Suspense } from "react";
 import Link from "next/link";
 import {
   CalendarClock,
@@ -245,9 +246,7 @@ export default async function FarmerLeadsPage({
   query = applyLocationFilter(query, "district", filters.district);
   query = query.range(pagination.from, pagination.to);
 
-  const [listResult, kpiResult, usersResult] = await Promise.all([
-    timeAsync("farmer leads list query", () => query),
-    timeAsync("farmer leads kpi summary rpc", () =>
+  const summary = timeAsync("farmer leads kpi summary rpc", () =>
       supabase.rpc("get_farmer_leads_page_kpis", {
         p_q: cleanedSearch || null,
         p_lead_status: filters.lead_status || null,
@@ -259,7 +258,12 @@ export default async function FarmerLeadsPage({
         p_lead_source: filters.lead_source || null,
         p_primary_crop: filters.primary_crop || null
       })
-    ),
+    ).catch((error: unknown) => {
+    console.error("[farmer leads] summary unavailable", error);
+    return null;
+  });
+  const [listResult, usersResult] = await Promise.all([
+    timeAsync("farmer leads list query", () => query),
     timeAsync("farmer leads users filter query", () =>
       supabase
         .from("users")
@@ -277,10 +281,6 @@ export default async function FarmerLeadsPage({
     hasAnyRole(user, ["RSM", "Sales Head", "Admin"])
   );
 
-  if (kpiResult.error) {
-    logSupabaseError("Farmer Leads KPI summary RPC unavailable", kpiResult.error);
-  }
-
   if (error) {
     logSupabaseError("Farmer Leads list query unavailable", error);
   }
@@ -289,11 +289,36 @@ export default async function FarmerLeadsPage({
     logSupabaseError("Farmer Leads user filter query unavailable", usersResult.error);
   }
 
-  const kpis = readKpis(kpiResult.data);
   const canExportCsv = canDownloadCsv(currentUser);
   const csvExportHref = exportLink("/farmer-leads/export", params);
 
   logPerf("farmer leads page total server render", startedAt);
+
+  const summaryCards = (async () => {
+    const result = await summary;
+    if (!result || result.error || !result.data) {
+      if (result?.error) logSupabaseError("Farmer Leads KPI summary RPC unavailable", result.error);
+      return <p role="alert">Lead counts unavailable. Refresh to retry.</p>;
+    }
+    const kpis = readKpis(result.data);
+    return (
+      <>
+      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-7">
+        <KpiCard icon={CheckCircle2} label="Total Leads" value={kpis.totalLeads} />
+        <KpiCard icon={CalendarClock} label="Open Leads" value={kpis.openLeads} />
+        <KpiCard icon={CheckCircle2} label="Won Leads" value={kpis.wonLeads} />
+        <KpiCard icon={XCircle} label="Lost Leads" value={kpis.lostLeads} />
+        <KpiCard icon={CalendarClock} label="Follow-ups Due" value={kpis.followUpsDue} />
+        <KpiCard
+          icon={CircleDollarSign}
+          label="Payment Confirmed"
+          value={kpis.paymentConfirmed}
+        />
+        <KpiCard icon={Wrench} label="Device Installed" value={kpis.deviceInstalled} />
+      </div>
+      </>
+    );
+  })();
 
   return (
     <section>
@@ -337,19 +362,9 @@ export default async function FarmerLeadsPage({
         ) : null}
       </div>
 
-      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-7">
-        <KpiCard icon={CheckCircle2} label="Total Leads" value={kpis.totalLeads} />
-        <KpiCard icon={CalendarClock} label="Open Leads" value={kpis.openLeads} />
-        <KpiCard icon={CheckCircle2} label="Won Leads" value={kpis.wonLeads} />
-        <KpiCard icon={XCircle} label="Lost Leads" value={kpis.lostLeads} />
-        <KpiCard icon={CalendarClock} label="Follow-ups Due" value={kpis.followUpsDue} />
-        <KpiCard
-          icon={CircleDollarSign}
-          label="Payment Confirmed"
-          value={kpis.paymentConfirmed}
-        />
-        <KpiCard icon={Wrench} label="Device Installed" value={kpis.deviceInstalled} />
-      </div>
+      <Suspense key={JSON.stringify(params)} fallback={<p role="status" className="my-4 text-sm text-slate-500">Loading lead counts…</p>}>
+        {summaryCards}
+      </Suspense>
 
       <LiveFilterForm
         className="mt-6 rounded-lg border border-slate-200 bg-white p-4 shadow-sm"

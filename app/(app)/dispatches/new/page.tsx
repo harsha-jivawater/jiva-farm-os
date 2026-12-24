@@ -1,8 +1,9 @@
+import { readAllRows } from "@/lib/supabase/read-all-rows";
 import { DispatchForm } from "@/components/dispatches/dispatch-form";
 import { PageHeader } from "@/components/page-header";
 import { createDispatchAction } from "@/app/(app)/dispatches/actions";
 import { preferredDispatchDeviceStatuses } from "@/lib/dispatches/options";
-import { isOnboardedDealerStatus } from "@/lib/dealers/options";
+import { dealerStatusFilterMap, isOnboardedDealerStatus } from "@/lib/dealers/options";
 import {
   mergeFarmerLeadOptions,
   type DispatchDealerOption,
@@ -212,20 +213,21 @@ export default async function NewDispatchPage({
       .not("pilot_status", "in", "(Cancelled,Closed - Successful,Closed - Failed,Closed - Inconclusive)")
       .order("created_at", { ascending: false })
       .limit(200),
-    supabase
+    readAllRows(supabase
       .from("dealers")
       .select(dealerSelectColumns)
+      .in("dealer_status", [...dealerStatusFilterMap.Active, ...dealerStatusFilterMap.Dormant])
       .is("deleted_at", null)
       .order("firm_name", { ascending: true, nullsFirst: false })
       .order("dealer_name", { ascending: true })
-      .limit(200),
+      .order("id")),
     supabase
       .from("institutions")
       .select(institutionSelectColumns)
       .is("deleted_at", null)
       .order("organization_name", { ascending: true })
       .limit(500),
-    supabase
+    readAllRows(supabase
       .from("dispatches")
       .select(
         [
@@ -240,7 +242,7 @@ export default async function NewDispatchPage({
       )
       .is("deleted_at", null)
       .neq("dispatch_status", "Cancelled")
-      .limit(1000),
+      .order("id")),
     supabase
       .from("institution_sale_order_lines")
       .select(
