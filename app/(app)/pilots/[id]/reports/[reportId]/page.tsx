@@ -1,3 +1,4 @@
+import { Suspense } from "react";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { ArrowLeft, CalendarDays, CheckCircle2, Eye, UserRound } from "lucide-react";
@@ -13,7 +14,6 @@ import {
 import {
   display,
   formatDate,
-  type Pilot,
   type UserOption,
   type VisitReport
 } from "@/lib/pilots/types";
@@ -79,7 +79,7 @@ export default async function VisitReportPage({ params, searchParams }: VisitRep
   const scope = await pilotScope(supabase, currentUser);
   let pilotQuery = supabase
     .from("pilots")
-    .select("*")
+    .select("pilot_name")
     .eq("id", id)
     .is("deleted_at", null);
 
@@ -106,35 +106,23 @@ export default async function VisitReportPage({ params, searchParams }: VisitRep
     notFound();
   }
 
-  const pilotRow = pilot as Pilot;
   const reportRow = report as VisitReport;
   const userIds = [
     reportRow.submitted_by_user_id,
     reportRow.reviewed_by_user_id
   ].filter((value): value is string => Boolean(value));
-  const [{ data: users }, fileUrls] = await Promise.all([
-    userIds.length > 0
-      ? supabase
-          .from("users")
-          .select("id, full_name, role, secondary_role")
-          .in("id", userIds)
-      : Promise.resolve({ data: [] }),
-    resolveFileUrls(supabase, [
-      reportRow.report_link,
-      reportRow.photo_folder_link,
-      reportRow.data_sheet_link
-    ])
-  ]);
+  const files = resolveFileUrls(supabase, [
+    reportRow.report_link,
+    reportRow.photo_folder_link,
+    reportRow.data_sheet_link
+  ]).catch(() => null);
+  const { data: users } = userIds.length
+    ? await supabase.from("users").select("id, full_name, role, secondary_role").in("id", userIds)
+    : { data: [] };
   const userMap = new Map(
     ((users ?? []) as UserOption[]).map((user) => [user.id, user])
   );
   const observations = observationEntries(reportRow.parameter_observations);
-  const evidenceFiles: Array<{ href: string | null | undefined; label: string }> = [
-    { href: fileUrls[0], label: "Visit report document" },
-    { href: fileUrls[1], label: "Report photo" },
-    { href: fileUrls[2], label: "Report data sheet" }
-  ];
-
   return (
     <section>
       <Link
@@ -145,7 +133,7 @@ export default async function VisitReportPage({ params, searchParams }: VisitRep
         Back to pilot
       </Link>
       <PageHeader
-        description={`${pilotRow.pilot_name} · ${labelFor(reportRow.report_type, reportTypeOptions)}`}
+        description={`${pilot.pilot_name} · ${labelFor(reportRow.report_type, reportTypeOptions)}`}
         eyebrow={reportRow.visit_report_code}
         title={reportRow.report_title}
       />
@@ -261,20 +249,9 @@ export default async function VisitReportPage({ params, searchParams }: VisitRep
             Files open through time-limited secure links.
           </p>
         </div>
-        <div className="grid gap-3 p-4 md:grid-cols-3">
-          {evidenceFiles.map(({ label, href }) => (
-            <div
-              className="flex min-h-24 flex-col justify-between rounded-lg border border-slate-200 bg-slate-50 p-4"
-              key={label}
-            >
-              <p className="text-sm font-semibold text-slate-900">{label}</p>
-              <div className="mt-3 inline-flex items-center gap-2 text-sm">
-                <Eye className="h-4 w-4 text-brand-600" aria-hidden="true" />
-                <FileLink href={href} label={`Open ${label.toLowerCase()}`} />
-              </div>
-            </div>
-          ))}
-        </div>
+        <Suspense key={reportId} fallback={<p className="p-4" role="status">Loading evidence…</p>}>
+          <Evidence files={files} />
+        </Suspense>
       </section>
 
       <p className="mt-4 text-xs text-slate-500">
@@ -282,5 +259,32 @@ export default async function VisitReportPage({ params, searchParams }: VisitRep
         {formatDisplayDateTime(reportRow.updated_at)}
       </p>
     </section>
+  );
+}
+
+async function Evidence({ files }: { files: Promise<(string | null)[] | null> }) {
+  const fileUrls = await files;
+  if (!fileUrls) return <p role="alert" className="p-4">Evidence links could not load. Refresh to retry.</p>;
+  const evidenceFiles: Array<{ href: string | null | undefined; label: string }> = [
+    { href: fileUrls[0], label: "Visit report document" },
+    { href: fileUrls[1], label: "Report photo" },
+    { href: fileUrls[2], label: "Report data sheet" }
+  ];
+
+  return (
+    <div className="grid gap-3 p-4 md:grid-cols-3">
+      {evidenceFiles.map(({ label, href }) => (
+        <div
+          className="flex min-h-24 flex-col justify-between rounded-lg border border-slate-200 bg-slate-50 p-4"
+          key={label}
+        >
+          <p className="text-sm font-semibold text-slate-900">{label}</p>
+          <div className="mt-3 inline-flex items-center gap-2 text-sm">
+            <Eye className="h-4 w-4 text-brand-600" aria-hidden="true" />
+            <FileLink href={href} label={`Open ${label.toLowerCase()}`} />
+          </div>
+        </div>
+      ))}
+    </div>
   );
 }

@@ -1,3 +1,4 @@
+import { Suspense } from "react";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import {
@@ -45,12 +46,9 @@ import {
   display,
   formatDate,
   type Pilot,
-  type PilotDealerOption,
-  type PilotInstitutionOption,
   type PilotVisit,
   type PlannedPilotVisit,
   type UserOption,
-  type VisitReport
 } from "@/lib/pilots/types";
 import {
   displayVisitParameter,
@@ -279,15 +277,6 @@ export default async function PilotDetailPage({
   const query = await searchParams;
   const supabase = await createClient();
   const currentUser = await getCurrentInternalUser(supabase, "/pilots");
-  const canWriteActive = canWriteModule(currentUser, "pilots");
-  const canViewReports = canViewVisitReport(currentUser);
-  const canCreateDispatchActive = canWriteModule(currentUser, "dispatches");
-  const canDeleteActive = canSoftDeletePilot(currentUser);
-  const canManageVisitPlansActive = hasAnyRole(currentUser, [
-    "Admin",
-    "R&D Head",
-    "Agronomist"
-  ]);
   const canViewDeletedRecords = isAdmin(currentUser);
   const scope = await pilotScope(supabase, currentUser);
   let pilotQuery = supabase
@@ -326,63 +315,77 @@ export default async function PilotDetailPage({
   }
 
   const pilot = data as Pilot;
+  return (
+    <Suspense key={pilot.id} fallback={
+      <section>
+        <PageHeader eyebrow="Pilot" title={pilot.pilot_name} description={`${pilot.pilot_code} · ${pilot.pilot_type}`} />
+        <PilotStatusPill status={pilot.pilot_status} />
+        <p className="mt-4 text-sm text-slate-600" role="status">Loading visits and reports…</p>
+      </section>
+    }>
+      <PilotDetails {...{ pilot, query, currentUser, supabase }} />
+    </Suspense>
+  );
+}
+
+async function PilotDetails({ pilot, query, currentUser, supabase }: {
+  pilot: Pilot;
+  query: Awaited<PilotDetailPageProps["searchParams"]>;
+  currentUser: Awaited<ReturnType<typeof getCurrentInternalUser>>;
+  supabase: Awaited<ReturnType<typeof createClient>>;
+}) {
+  const canWriteActive = canWriteModule(currentUser, "pilots");
+  const canViewReports = canViewVisitReport(currentUser);
+  const canCreateDispatchActive = canWriteModule(currentUser, "dispatches");
+  const canDeleteActive = canSoftDeletePilot(currentUser);
+  const canManageVisitPlansActive = hasAnyRole(currentUser, [
+    "Admin",
+    "R&D Head",
+    "Agronomist"
+  ]);
   const isDeleted = Boolean(pilot.deleted_at);
   const canWrite = canWriteActive && !isDeleted;
   const canCreateDispatch = canCreateDispatchActive && !isDeleted;
   const canDelete = canDeleteActive && !isDeleted;
-  const canRestore = canViewDeletedRecords && isDeleted;
+  const canRestore = isAdmin(currentUser) && isDeleted;
   const canManageVisitPlans = canManageVisitPlansActive && !isDeleted;
   const roundOneId = pilot.round_one_pilot_id;
   const closed = ["Closed - Successful", "Closed - Failed", "Closed - Inconclusive"].includes(pilot.pilot_status);
-  const [roundTwoResult, directReports] = await Promise.all([
-    !roundOneId && closed && !isDeleted
-      ? supabase.from("pilots").select("id, pilot_code").eq("round_one_pilot_id", pilot.id).is("deleted_at", null).maybeSingle()
-      : Promise.resolve({ data: null, error: null }),
-    closed && !roundOneId && !isDeleted && hasAnyRole(currentUser, ["Agronomist"])
-      ? loadDirectReportIds(supabase, currentUser.id, ["Research Assistant"])
-      : Promise.resolve([])
-  ]);
-  const managesPilot =
-    hasAnyRole(currentUser, ["R&D Head"]) ||
-    (hasAnyRole(currentUser, ["Research Assistant"]) &&
-      [pilot.pilot_owner_user_id, pilot.research_assistant_user_id, pilot.created_by_user_id].includes(currentUser.id)) ||
-    (hasAnyRole(currentUser, ["Agronomist"]) &&
-      ([pilot.pilot_owner_user_id, pilot.agronomist_user_id, pilot.created_by_user_id].includes(currentUser.id) ||
-        (pilot.research_assistant_user_id !== null && directReports.includes(pilot.research_assistant_user_id))));
-  const reviewFinalReport =
-    query.review_final === "1" &&
-    canWrite &&
-    hasAnyRole(currentUser, ["R&D Head", "Admin"]);
-  const canStartRoundTwo = canWrite && managesPilot && closed && !roundOneId && !roundTwoResult.data && !roundTwoResult.error;
   const [
+    roundTwoResult,
+    directReports,
     { data: users },
-    { data: institutions },
-    { data: dealers },
+    { data: linkedInstitution },
+    { data: linkedDealer },
     { data: farmerLead },
     { data: plannedVisits, error: plannedVisitsError },
     { data: visits },
     { data: reports },
     { data: linkedDispatch }
   ] = await Promise.all([
+    !roundOneId && closed && !isDeleted
+      ? supabase.from("pilots").select("id, pilot_code").eq("round_one_pilot_id", pilot.id).is("deleted_at", null).maybeSingle()
+      : Promise.resolve({ data: null, error: null }),
+    closed && !roundOneId && !isDeleted && hasAnyRole(currentUser, ["Agronomist"])
+      ? loadDirectReportIds(supabase, currentUser.id, ["Research Assistant"])
+      : Promise.resolve([]),
     supabase
       .from("users")
       .select("id, full_name, role, secondary_role")
       .eq("is_active", true)
       .order("full_name", { ascending: true }),
-    supabase
-      .from("institutions")
-      .select("id, institution_code, organization_name")
-      .is("deleted_at", null),
-    supabase
-      .from("dealers")
-      .select("id, dealer_code, dealer_name, firm_name")
-      .is("deleted_at", null),
-    supabase
-      .from("farmer_leads")
-      .select("id, lead_code, farmer_name, mobile_number")
-      .eq("id", pilot.farmer_lead_id)
-      .is("deleted_at", null)
-      .maybeSingle(),
+    pilot.institution_id
+      ? supabase.from("institutions").select("id, organization_name")
+          .eq("id", pilot.institution_id).is("deleted_at", null).maybeSingle()
+      : Promise.resolve({ data: null }),
+    pilot.dealer_id
+      ? supabase.from("dealers").select("id, dealer_name, firm_name")
+          .eq("id", pilot.dealer_id).is("deleted_at", null).maybeSingle()
+      : Promise.resolve({ data: null }),
+    pilot.farmer_lead_id
+      ? supabase.from("farmer_leads").select("id, lead_code, farmer_name, mobile_number")
+          .eq("id", pilot.farmer_lead_id).is("deleted_at", null).maybeSingle()
+      : Promise.resolve({ data: null }),
     supabase
       .from("planned_pilot_visits")
       .select("*")
@@ -399,7 +402,7 @@ export default async function PilotDetailPage({
       .order("visit_date", { ascending: true }),
     supabase
       .from("visit_reports")
-      .select("*")
+      .select("id, visit_report_code, report_title, report_type, report_date, report_status, report_summary, report_link, submitted_by_user_id, reviewed_by_user_id, planned_pilot_visit_id, created_at")
       .eq("pilot_id", pilot.id)
       .is("deleted_at", null)
       .order("report_date", { ascending: false })
@@ -418,13 +421,23 @@ export default async function PilotDetailPage({
       .maybeSingle()
   ]);
 
+  const managesPilot =
+    hasAnyRole(currentUser, ["R&D Head"]) ||
+    (hasAnyRole(currentUser, ["Research Assistant"]) &&
+      [pilot.pilot_owner_user_id, pilot.research_assistant_user_id, pilot.created_by_user_id].includes(currentUser.id)) ||
+    (hasAnyRole(currentUser, ["Agronomist"]) &&
+      ([pilot.pilot_owner_user_id, pilot.agronomist_user_id, pilot.created_by_user_id].includes(currentUser.id) ||
+        (pilot.research_assistant_user_id !== null && directReports.includes(pilot.research_assistant_user_id))));
+  const reviewFinalReport =
+    query.review_final === "1" &&
+    canWrite &&
+    hasAnyRole(currentUser, ["R&D Head", "Admin"]);
+  const canStartRoundTwo = canWrite && managesPilot && closed && !roundOneId && !roundTwoResult.data && !roundTwoResult.error;
   const usersList = (users ?? []) as UserOption[];
-  const institutionsList = (institutions ?? []) as PilotInstitutionOption[];
-  const dealersList = (dealers ?? []) as PilotDealerOption[];
   const linkedFarmerLead = farmerLead as LinkedFarmerLead | null;
   const plannedVisitsList = (plannedVisits ?? []) as PlannedPilotVisit[];
   const visitsList = (visits ?? []) as PilotVisit[];
-  const reportsList = (reports ?? []) as VisitReport[];
+  const reportsList = reports ?? [];
   const unlinkedMonitoringReports = reportsList.filter(
     (report) =>
       report.report_type === "Pilot Monitoring Visit Report" &&
@@ -499,10 +512,7 @@ export default async function PilotDetailPage({
   const deletedBy = pilot.deleted_by_user_id
     ? userMap.get(pilot.deleted_by_user_id)
     : null;
-  const institutionMap = new Map(
-    institutionsList.map((institution) => [institution.id, institution])
-  );
-  const dealerMap = new Map(dealersList.map((dealer) => [dealer.id, dealer]));
+
   const createVisitAction = createPilotVisitAction.bind(null, pilot.id);
   const createPlannedVisitAction = createPlannedPilotVisitAction.bind(
     null,
@@ -531,10 +541,6 @@ export default async function PilotDetailPage({
       visit.visit_report_required &&
       !visit.visit_report_id
   );
-  const linkedInstitution = pilot.institution_id
-    ? institutionMap.get(pilot.institution_id)
-    : undefined;
-  const linkedDealer = pilot.dealer_id ? dealerMap.get(pilot.dealer_id) : undefined;
   const canSeeContextWarning = hasAnyRole(currentUser, ["Admin", "Management"]);
   const plannedVisitsByDate = [...plannedVisitsList].sort((first, second) =>
     String(first.planned_visit_date ?? "").localeCompare(
