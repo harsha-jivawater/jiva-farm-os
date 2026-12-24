@@ -1,3 +1,4 @@
+import { Suspense } from "react";
 import { readAllRows } from "@/lib/supabase/read-all-rows";
 import { NumberedPagination } from "@/components/pagination/numbered-pagination";
 import { getPageNumber, getPaginationRange } from "@/lib/pagination";
@@ -118,7 +119,10 @@ export default async function DealerReportingPage({
     dealerOptionsQuery = dealerOptionsQuery.or(scope.orFilter);
   }
 
-  const [{ data: users }, { data: regions }, { data: dealerOptions, error: optionsError }, report] =
+  const reportRequest = loadDealerMonthlyReport({ filters, scope, supabase }).then(
+    report => ({ report }), (error: unknown) => ({ error })
+  );
+  const [{ data: users }, { data: regions }, { data: dealerOptions, error: optionsError }] =
     await Promise.all([
       supabase
         .from("users")
@@ -129,34 +133,10 @@ export default async function DealerReportingPage({
         .from("regions")
         .select("id, region_name")
         .order("region_name", { ascending: true }),
-      readAllRows(dealerOptionsQuery),
-      loadDealerMonthlyReport({
-        filters,
-        scope,
-        supabase
-      })
+      readAllRows(dealerOptionsQuery)
     ]);
 
   if (optionsError) throw optionsError;
-  const pagination = getPaginationRange(getPageNumber(params.page));
-  const visibleDealers = report.dealerRows.slice(pagination.from, pagination.to + 1);
-  const visibleIds = new Set(visibleDealers.map(row => row.dealerId));
-  const visibleStock = report.stockAgingRows.filter(row => visibleIds.has(row.dealerId));
-  const visibleMovement = report.rows.filter(row => visibleIds.has(row.dealerId));
-  const currentMonth = isCurrentDealerReportMonth(filters);
-  const procurementRows = report.rows.filter(
-    (row) => row.metric === "Procurement"
-  );
-  const currentStockTotal = procurementRows.reduce(
-    (sum, row) => sum + row.currentStock,
-    0
-  );
-  const mismatchRows = currentMonth
-    ? procurementRows.filter(
-        (row) => row.calculatedClosingStock !== row.currentStock
-      )
-    : [];
-  const dayHeaders = Array.from({ length: 31 }, (_, index) => index + 1);
   const csvExportHref = exportLink("/dealers/reporting/export", params);
   const canExportCsv = canDownloadCsv(currentUser);
   const selectedMonth =
@@ -165,13 +145,262 @@ export default async function DealerReportingPage({
   const onboardedDealerOptions = ((dealerOptions ?? []) as DealerOption[]).filter(
     (dealer) => isOnboardedDealerStatus(dealer.dealer_status)
   );
-  const agingTotals = report.stockAgingRows.reduce(
-    (totals, device) => {
-      totals[device.ageBucket] += 1;
-      return totals;
-    },
-    { "0–30 days": 0, "31–60 days": 0, "61–90 days": 0, "91+ days": 0, "Date missing": 0 }
-  );
+  const content = (async () => {
+    const result = await reportRequest;
+    if ("error" in result) throw result.error;
+    const { report } = result;
+    const pagination = getPaginationRange(getPageNumber(params.page));
+    const visibleDealers = report.dealerRows.slice(pagination.from, pagination.to + 1);
+    const visibleIds = new Set(visibleDealers.map(row => row.dealerId));
+    const visibleStock = report.stockAgingRows.filter(row => visibleIds.has(row.dealerId));
+    const visibleMovement = report.rows.filter(row => visibleIds.has(row.dealerId));
+    const currentMonth = isCurrentDealerReportMonth(filters);
+    const procurementRows = report.rows.filter(
+      (row) => row.metric === "Procurement"
+    );
+    const currentStockTotal = procurementRows.reduce(
+      (sum, row) => sum + row.currentStock,
+      0
+    );
+    const mismatchRows = currentMonth
+      ? procurementRows.filter(
+          (row) => row.calculatedClosingStock !== row.currentStock
+        )
+      : [];
+    const dayHeaders = Array.from({ length: 31 }, (_, index) => index + 1);
+    const agingTotals = report.stockAgingRows.reduce(
+      (totals, device) => {
+        totals[device.ageBucket] += 1;
+        return totals;
+      },
+      { "0–30 days": 0, "31–60 days": 0, "61–90 days": 0, "91+ days": 0, "Date missing": 0 }
+    );
+
+    return {
+      cards: (
+        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-6">
+          <KpiCard
+            icon={Store}
+            label="Onboarded Dealers"
+            value={report.summary.dealerCount}
+          />
+          <KpiCard
+            icon={PackageOpen}
+            label="Current Stock"
+            value={currentStockTotal}
+          />
+          <KpiCard
+            icon={Truck}
+            label="Purchased This Month"
+            value={report.summary.totalProcurement}
+          />
+          <KpiCard
+            icon={PackageCheck}
+            label="Secondary Sales"
+            value={report.summary.totalSales}
+          />
+          <KpiCard icon={Clock3} label="Stock 91+ Days" value={agingTotals["91+ days"]} />
+          <KpiCard
+            icon={Award}
+            label="First Orders"
+            value={report.summary.firstOrderDealers}
+          />
+        </div>
+
+      ),
+      tables: (
+        <>
+          {report.dealerRows.length > pagination.pageSize && (
+            <>
+              <p className="mt-4 text-sm text-slate-600">All three tables show the same page of dealers. Totals and CSV cover all matches.</p>
+              <NumberedPagination basePath="/dealers/reporting" label="dealers" page={pagination.page} pageSize={pagination.pageSize} searchParams={params} totalCount={report.dealerRows.length} />
+            </>
+          )}
+          <div className="mt-6 rounded-lg border border-slate-200 bg-white shadow-sm">
+            <div className="border-b border-slate-200 px-4 py-3">
+              <h2 className="text-base font-semibold text-slate-950">Dealer position</h2>
+              <p className="mt-1 text-sm text-slate-500">
+                Purchases and secondary sales are for {selectedMonth} {filters.year}; stock and aging are live.
+              </p>
+            </div>
+            {report.dealerRows.length === 0 ? (
+              <div className="p-8 text-center text-sm text-slate-500">No onboarded dealers match these filters.</div>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full min-w-[72rem] text-left text-sm">
+                  <thead className="bg-slate-50 text-xs font-semibold uppercase tracking-wide text-slate-500">
+                    <tr>
+                      <th className="px-4 py-3">Dealer</th><th className="px-3 py-3">Code</th>
+                      <th className="px-3 py-3">First purchase</th><th className="px-3 py-3">Latest purchase</th>
+                      <th className="px-3 py-3 text-right">Purchased</th><th className="px-3 py-3 text-right">Secondary sales</th>
+                      <th className="px-3 py-3 text-right">Stock</th><th className="px-3 py-3 text-right">0–30</th>
+                      <th className="px-3 py-3 text-right">31–60</th><th className="px-3 py-3 text-right">61–90</th>
+                      <th className="px-3 py-3 text-right">91+</th><th className="px-3 py-3 text-right">Date missing</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-200">
+                    {visibleDealers.map((row) => (
+                      <tr key={row.dealerId}>
+                        <td className="px-4 py-3 font-semibold text-slate-950">{row.dealerName}</td>
+                        <td className="px-3 py-3 text-slate-600">{row.dealerCode}</td>
+                        <td className="px-3 py-3 text-slate-600">{formatDisplayDate(row.firstPurchaseDate)}</td>
+                        <td className="px-3 py-3 text-slate-600">{formatDisplayDate(row.latestPurchaseDate)}</td>
+                        <td className="px-3 py-3 text-right font-medium">{row.purchases}</td>
+                        <td className="px-3 py-3 text-right font-medium text-emerald-700">{row.secondarySales}</td>
+                        <td className="px-3 py-3 text-right font-semibold">{row.currentStock}</td>
+                        <td className="px-3 py-3 text-right">{row.age0To30}</td><td className="px-3 py-3 text-right">{row.age31To60}</td>
+                        <td className="px-3 py-3 text-right">{row.age61To90}</td><td className="px-3 py-3 text-right text-amber-700">{row.age91Plus}</td>
+                        <td className="px-3 py-3 text-right">{row.ageDateMissing}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+
+          <div className="mt-6 rounded-lg border border-slate-200 bg-white shadow-sm">
+            <div className="flex items-center gap-3 border-b border-slate-200 px-4 py-3">
+              <span className="flex h-9 w-9 items-center justify-center rounded-md bg-slate-100 text-slate-600"><Boxes className="h-4 w-4" aria-hidden="true" /></span>
+              <div><h2 className="text-base font-semibold text-slate-950">Current stock aging</h2><p className="mt-0.5 text-sm text-slate-500">Age starts from the device&apos;s latest dealer-receipt movement date, with dispatch date as fallback.</p></div>
+            </div>
+            {visibleStock.length === 0 ? <div className="p-8 text-center text-sm text-slate-500">No current dealer stock matches these filters.</div> : (
+              <div className="overflow-x-auto"><table className="w-full min-w-[52rem] text-left text-sm">
+                <thead className="bg-slate-50 text-xs font-semibold uppercase tracking-wide text-slate-500"><tr><th className="px-4 py-3">Dealer</th><th className="px-3 py-3">Serial</th><th className="px-3 py-3">Product</th><th className="px-3 py-3">Received</th><th className="px-3 py-3 text-right">Age</th><th className="px-3 py-3">Bucket</th></tr></thead>
+                <tbody className="divide-y divide-slate-200">{visibleStock.map((device) => <tr key={device.serialNumber}><td className="px-4 py-3 font-medium text-slate-950">{device.dealerName}</td><td className="px-3 py-3 text-slate-700">{device.serialNumber}</td><td className="px-3 py-3 text-slate-600">{device.productModel}</td><td className="px-3 py-3 text-slate-600">{formatDisplayDate(device.receivedDate)}</td><td className="px-3 py-3 text-right">{device.ageDays ?? "—"}</td><td className="px-3 py-3 font-medium text-slate-700">{device.ageBucket}</td></tr>)}</tbody>
+              </table></div>
+            )}
+          </div>
+
+          {mismatchRows.length ? (
+            <div className="mt-5 rounded-md border border-amber-200 bg-amber-50 px-4 py-3 text-sm leading-6 text-amber-800">
+              {mismatchRows.length} dealer stock balance
+              {mismatchRows.length === 1 ? "" : "s"} need review for this month.
+              The calculated closing stock is based on opening stock + procurement -
+              sales, while current stock is {currentStockTotal} from live inventory.
+            </div>
+          ) : null}
+
+          <div className="mt-6 rounded-lg border border-slate-200 bg-white shadow-sm">
+            <div className="flex flex-col gap-1 border-b border-slate-200 px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
+              <div>
+                <h2 className="text-base font-semibold text-slate-950">
+                  {selectedMonth} {filters.year} dealer movement
+                </h2>
+                <p className="mt-1 text-sm text-slate-500">
+                  Showing {visibleMovement.length === report.rows.length ? report.rows.length : `${visibleMovement.length} of ${report.rows.length}`} report rows for{" "}
+                  {report.summary.dealerCount} dealers.
+                </p>
+              </div>
+              {!canExportCsv ? (
+                <p className="text-sm text-slate-500">
+                  CSV download needs export permission.
+                </p>
+              ) : null}
+            </div>
+
+            {report.rows.length === 0 ? (
+              <div className="p-8 text-center text-sm leading-6 text-slate-500">
+                No dealer activity matches these filters.
+              </div>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full min-w-[118rem] text-left text-sm">
+                  <thead className="bg-slate-50 text-xs font-semibold uppercase tracking-wide text-slate-500">
+                    <tr>
+                      <th className="sticky left-0 z-10 bg-slate-50 px-4 py-3">
+                        Dealer / entity
+                      </th>
+                      <th className="px-3 py-3">Code</th>
+                      <th className="px-3 py-3">Metric</th>
+                      <th className="px-3 py-3 text-right">Existing Stock</th>
+                      {dayHeaders.map((day) => (
+                        <th
+                          className="px-2 py-3 text-right"
+                          key={day}
+                          title={`Day ${day}`}
+                        >
+                          {day}
+                        </th>
+                      ))}
+                      <th className="px-3 py-3 text-right">Total</th>
+                      <th className="px-3 py-3 text-right">Closing Stock</th>
+                      <th className="px-3 py-3">Order Type</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-200">
+                    {visibleMovement.map((row) => (
+                      <tr
+                        className={
+                          row.metric === "Procurement"
+                            ? "align-top"
+                            : "bg-slate-50/50 align-top"
+                        }
+                        key={`${row.dealerId}-${row.metric}`}
+                      >
+                        <td className="sticky left-0 z-10 bg-inherit px-4 py-3 font-semibold text-slate-950">
+                          {row.dealerName}
+                        </td>
+                        <td className="px-3 py-3 text-slate-600">
+                          {row.dealerCode}
+                        </td>
+                        <td className="px-3 py-3">
+                          <span
+                            className={
+                              row.metric === "Procurement"
+                                ? "font-semibold text-amber-700"
+                                : "font-semibold text-emerald-700"
+                            }
+                          >
+                            {row.metric}
+                          </span>
+                        </td>
+                        <td className="px-3 py-3 text-right font-medium text-slate-700">
+                          {row.openingStock}
+                        </td>
+                        {dayHeaders.map((day, index) => (
+                          <td
+                            className={
+                              day > report.daysInMonth
+                                ? "bg-slate-100 px-2 py-3 text-right text-slate-300"
+                                : "px-2 py-3 text-right text-slate-700"
+                            }
+                            key={day}
+                          >
+                            {day > report.daysInMonth
+                              ? ""
+                              : displayCount(row.dailyCounts[index] ?? 0)}
+                          </td>
+                        ))}
+                        <td className="px-3 py-3 text-right font-semibold text-slate-950">
+                          {row.total}
+                        </td>
+                        <td className="px-3 py-3 text-right font-semibold text-slate-950">
+                          {row.calculatedClosingStock}
+                        </td>
+                        <td className="px-3 py-3 text-slate-700">
+                          {row.orderType}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+
+          <div className="mt-4 rounded-md border border-slate-200 bg-white px-4 py-3 text-sm leading-6 text-slate-600">
+            Procurement counts device dispatch movements into the dealer. Sales
+            counts dealer farmer installations completed in the selected month.
+            Existing Stock is the dealer stock balance before day 1.
+          </div>
+        </>
+      )
+    };
+  })().catch((error: unknown) => {
+    console.error("[dealer report] Could not load report", error);
+    return { cards: <p role="alert">Dealer report unavailable. Refresh to retry.</p>, tables: null };
+  });
 
   return (
     <section>
@@ -202,34 +431,9 @@ export default async function DealerReportingPage({
         </div>
       </div>
 
-      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-6">
-        <KpiCard
-          icon={Store}
-          label="Onboarded Dealers"
-          value={report.summary.dealerCount}
-        />
-        <KpiCard
-          icon={PackageOpen}
-          label="Current Stock"
-          value={currentStockTotal}
-        />
-        <KpiCard
-          icon={Truck}
-          label="Purchased This Month"
-          value={report.summary.totalProcurement}
-        />
-        <KpiCard
-          icon={PackageCheck}
-          label="Secondary Sales"
-          value={report.summary.totalSales}
-        />
-        <KpiCard icon={Clock3} label="Stock 91+ Days" value={agingTotals["91+ days"]} />
-        <KpiCard
-          icon={Award}
-          label="First Orders"
-          value={report.summary.firstOrderDealers}
-        />
-      </div>
+      <Suspense key={JSON.stringify(["cards", params])} fallback={<p role="status">Loading dealer totals…</p>}>
+        {content.then(result => result.cards)}
+      </Suspense>
 
       <LiveFilterForm className="mt-6 rounded-lg border border-slate-200 bg-white p-4 shadow-sm">
         <div className="flex items-center gap-2 text-sm font-semibold text-slate-950">
@@ -492,190 +696,9 @@ export default async function DealerReportingPage({
         </div>
       </LiveFilterForm>
 
-      {report.dealerRows.length > pagination.pageSize && (
-        <>
-          <p className="mt-4 text-sm text-slate-600">All three tables show the same page of dealers. Totals and CSV cover all matches.</p>
-          <NumberedPagination basePath="/dealers/reporting" label="dealers" page={pagination.page} pageSize={pagination.pageSize} searchParams={params} totalCount={report.dealerRows.length} />
-        </>
-      )}
-      <div className="mt-6 rounded-lg border border-slate-200 bg-white shadow-sm">
-        <div className="border-b border-slate-200 px-4 py-3">
-          <h2 className="text-base font-semibold text-slate-950">Dealer position</h2>
-          <p className="mt-1 text-sm text-slate-500">
-            Purchases and secondary sales are for {selectedMonth} {filters.year}; stock and aging are live.
-          </p>
-        </div>
-        {report.dealerRows.length === 0 ? (
-          <div className="p-8 text-center text-sm text-slate-500">No onboarded dealers match these filters.</div>
-        ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full min-w-[72rem] text-left text-sm">
-              <thead className="bg-slate-50 text-xs font-semibold uppercase tracking-wide text-slate-500">
-                <tr>
-                  <th className="px-4 py-3">Dealer</th><th className="px-3 py-3">Code</th>
-                  <th className="px-3 py-3">First purchase</th><th className="px-3 py-3">Latest purchase</th>
-                  <th className="px-3 py-3 text-right">Purchased</th><th className="px-3 py-3 text-right">Secondary sales</th>
-                  <th className="px-3 py-3 text-right">Stock</th><th className="px-3 py-3 text-right">0–30</th>
-                  <th className="px-3 py-3 text-right">31–60</th><th className="px-3 py-3 text-right">61–90</th>
-                  <th className="px-3 py-3 text-right">91+</th><th className="px-3 py-3 text-right">Date missing</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-200">
-                {visibleDealers.map((row) => (
-                  <tr key={row.dealerId}>
-                    <td className="px-4 py-3 font-semibold text-slate-950">{row.dealerName}</td>
-                    <td className="px-3 py-3 text-slate-600">{row.dealerCode}</td>
-                    <td className="px-3 py-3 text-slate-600">{formatDisplayDate(row.firstPurchaseDate)}</td>
-                    <td className="px-3 py-3 text-slate-600">{formatDisplayDate(row.latestPurchaseDate)}</td>
-                    <td className="px-3 py-3 text-right font-medium">{row.purchases}</td>
-                    <td className="px-3 py-3 text-right font-medium text-emerald-700">{row.secondarySales}</td>
-                    <td className="px-3 py-3 text-right font-semibold">{row.currentStock}</td>
-                    <td className="px-3 py-3 text-right">{row.age0To30}</td><td className="px-3 py-3 text-right">{row.age31To60}</td>
-                    <td className="px-3 py-3 text-right">{row.age61To90}</td><td className="px-3 py-3 text-right text-amber-700">{row.age91Plus}</td>
-                    <td className="px-3 py-3 text-right">{row.ageDateMissing}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </div>
-
-      <div className="mt-6 rounded-lg border border-slate-200 bg-white shadow-sm">
-        <div className="flex items-center gap-3 border-b border-slate-200 px-4 py-3">
-          <span className="flex h-9 w-9 items-center justify-center rounded-md bg-slate-100 text-slate-600"><Boxes className="h-4 w-4" aria-hidden="true" /></span>
-          <div><h2 className="text-base font-semibold text-slate-950">Current stock aging</h2><p className="mt-0.5 text-sm text-slate-500">Age starts from the device&apos;s latest dealer-receipt movement date, with dispatch date as fallback.</p></div>
-        </div>
-        {visibleStock.length === 0 ? <div className="p-8 text-center text-sm text-slate-500">No current dealer stock matches these filters.</div> : (
-          <div className="overflow-x-auto"><table className="w-full min-w-[52rem] text-left text-sm">
-            <thead className="bg-slate-50 text-xs font-semibold uppercase tracking-wide text-slate-500"><tr><th className="px-4 py-3">Dealer</th><th className="px-3 py-3">Serial</th><th className="px-3 py-3">Product</th><th className="px-3 py-3">Received</th><th className="px-3 py-3 text-right">Age</th><th className="px-3 py-3">Bucket</th></tr></thead>
-            <tbody className="divide-y divide-slate-200">{visibleStock.map((device) => <tr key={device.serialNumber}><td className="px-4 py-3 font-medium text-slate-950">{device.dealerName}</td><td className="px-3 py-3 text-slate-700">{device.serialNumber}</td><td className="px-3 py-3 text-slate-600">{device.productModel}</td><td className="px-3 py-3 text-slate-600">{formatDisplayDate(device.receivedDate)}</td><td className="px-3 py-3 text-right">{device.ageDays ?? "—"}</td><td className="px-3 py-3 font-medium text-slate-700">{device.ageBucket}</td></tr>)}</tbody>
-          </table></div>
-        )}
-      </div>
-
-      {mismatchRows.length ? (
-        <div className="mt-5 rounded-md border border-amber-200 bg-amber-50 px-4 py-3 text-sm leading-6 text-amber-800">
-          {mismatchRows.length} dealer stock balance
-          {mismatchRows.length === 1 ? "" : "s"} need review for this month.
-          The calculated closing stock is based on opening stock + procurement -
-          sales, while current stock is {currentStockTotal} from live inventory.
-        </div>
-      ) : null}
-
-      <div className="mt-6 rounded-lg border border-slate-200 bg-white shadow-sm">
-        <div className="flex flex-col gap-1 border-b border-slate-200 px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
-          <div>
-            <h2 className="text-base font-semibold text-slate-950">
-              {selectedMonth} {filters.year} dealer movement
-            </h2>
-            <p className="mt-1 text-sm text-slate-500">
-              Showing {visibleMovement.length === report.rows.length ? report.rows.length : `${visibleMovement.length} of ${report.rows.length}`} report rows for{" "}
-              {report.summary.dealerCount} dealers.
-            </p>
-          </div>
-          {!canExportCsv ? (
-            <p className="text-sm text-slate-500">
-              CSV download needs export permission.
-            </p>
-          ) : null}
-        </div>
-
-        {report.rows.length === 0 ? (
-          <div className="p-8 text-center text-sm leading-6 text-slate-500">
-            No dealer activity matches these filters.
-          </div>
-        ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full min-w-[118rem] text-left text-sm">
-              <thead className="bg-slate-50 text-xs font-semibold uppercase tracking-wide text-slate-500">
-                <tr>
-                  <th className="sticky left-0 z-10 bg-slate-50 px-4 py-3">
-                    Dealer / entity
-                  </th>
-                  <th className="px-3 py-3">Code</th>
-                  <th className="px-3 py-3">Metric</th>
-                  <th className="px-3 py-3 text-right">Existing Stock</th>
-                  {dayHeaders.map((day) => (
-                    <th
-                      className="px-2 py-3 text-right"
-                      key={day}
-                      title={`Day ${day}`}
-                    >
-                      {day}
-                    </th>
-                  ))}
-                  <th className="px-3 py-3 text-right">Total</th>
-                  <th className="px-3 py-3 text-right">Closing Stock</th>
-                  <th className="px-3 py-3">Order Type</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-200">
-                {visibleMovement.map((row) => (
-                  <tr
-                    className={
-                      row.metric === "Procurement"
-                        ? "align-top"
-                        : "bg-slate-50/50 align-top"
-                    }
-                    key={`${row.dealerId}-${row.metric}`}
-                  >
-                    <td className="sticky left-0 z-10 bg-inherit px-4 py-3 font-semibold text-slate-950">
-                      {row.dealerName}
-                    </td>
-                    <td className="px-3 py-3 text-slate-600">
-                      {row.dealerCode}
-                    </td>
-                    <td className="px-3 py-3">
-                      <span
-                        className={
-                          row.metric === "Procurement"
-                            ? "font-semibold text-amber-700"
-                            : "font-semibold text-emerald-700"
-                        }
-                      >
-                        {row.metric}
-                      </span>
-                    </td>
-                    <td className="px-3 py-3 text-right font-medium text-slate-700">
-                      {row.openingStock}
-                    </td>
-                    {dayHeaders.map((day, index) => (
-                      <td
-                        className={
-                          day > report.daysInMonth
-                            ? "bg-slate-100 px-2 py-3 text-right text-slate-300"
-                            : "px-2 py-3 text-right text-slate-700"
-                        }
-                        key={day}
-                      >
-                        {day > report.daysInMonth
-                          ? ""
-                          : displayCount(row.dailyCounts[index] ?? 0)}
-                      </td>
-                    ))}
-                    <td className="px-3 py-3 text-right font-semibold text-slate-950">
-                      {row.total}
-                    </td>
-                    <td className="px-3 py-3 text-right font-semibold text-slate-950">
-                      {row.calculatedClosingStock}
-                    </td>
-                    <td className="px-3 py-3 text-slate-700">
-                      {row.orderType}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </div>
-
-      <div className="mt-4 rounded-md border border-slate-200 bg-white px-4 py-3 text-sm leading-6 text-slate-600">
-        Procurement counts device dispatch movements into the dealer. Sales
-        counts dealer farmer installations completed in the selected month.
-        Existing Stock is the dealer stock balance before day 1.
-      </div>
+      <Suspense key={JSON.stringify(["tables", params])} fallback={<p role="status">Loading dealer tables…</p>}>
+        {content.then(result => result.tables)}
+      </Suspense>
     </section>
   );
 }

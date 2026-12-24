@@ -1,3 +1,4 @@
+import { Suspense } from "react";
 import { readAllRows } from "@/lib/supabase/read-all-rows";
 import Link from "next/link";
 import {
@@ -331,134 +332,356 @@ export default async function DealersPage({ searchParams }: DealersPageProps) {
   const dealers = (data ?? []) as unknown as Dealer[];
   const totalCount = count ?? dealers.length;
   const dealerIds = dealers.map((dealer) => dealer.id);
-  const monthRange = currentMonthRange();
-  const monthStart = new Date();
-  monthStart.setDate(1);
-  const monthStartDate = monthStart.toISOString().slice(0, 10);
+  const dealerContent = (async () => {
+    const monthRange = currentMonthRange();
+    const monthStart = new Date();
+    monthStart.setDate(1);
+    const monthStartDate = monthStart.toISOString().slice(0, 10);
 
-  const related =
-    await timeAsync("dealers related count queries", () =>
-      Promise.all([
-        dealerIds.length
-          ? readAllRows(supabase
-              .from("secondary_sales")
-              .select("dealer_id, sale_date, sale_status")
-              .in("dealer_id", dealerIds)
-              .eq("sale_status", "Confirmed")
-              .gte("sale_date", monthRange.start).lte("sale_date", monthRange.end)
-              .order("id"))
-          : Promise.resolve({ data: [], error: null }),
-        dealerIds.length
-          ? readAllRows(supabase
-              .from("devices")
-              .select("id, current_holder_id")
-              .eq("current_holder_type", "Dealer")
-              .in("current_holder_id", dealerIds)
-              .is("deleted_at", null)
-              .order("id"))
-          : Promise.resolve({ data: [], error: null }),
-        dealerIds.length
-          ? readAllRows(supabase
-              .from("installations")
-              .select(
-                "id, dealer_id, installation_date, installation_status, installation_type"
-              )
-              .in("dealer_id", dealerIds)
-              .gte("installation_date", monthRange.start).lte("installation_date", monthRange.end)
-              .is("deleted_at", null)
-              .order("id"))
-          : Promise.resolve({ data: [], error: null }),
-        dealerIds.length
-          ? readAllRows(supabase
-              .from("dispatches")
-              .select("id, destination_dealer_id")
-              .eq("destination_type", "Dealer")
-              .in("destination_dealer_id", dealerIds)
-              .gte("dispatch_date", monthStartDate)
-              .is("deleted_at", null)
-              .order("id"))
-          : Promise.resolve({ data: [], error: null })
-      ])
+    const related =
+      await timeAsync("dealers related count queries", () =>
+        Promise.all([
+          dealerIds.length
+            ? readAllRows(supabase
+                .from("secondary_sales")
+                .select("dealer_id, sale_date, sale_status")
+                .in("dealer_id", dealerIds)
+                .eq("sale_status", "Confirmed")
+                .gte("sale_date", monthRange.start).lte("sale_date", monthRange.end)
+                .order("id"))
+            : Promise.resolve({ data: [], error: null }),
+          dealerIds.length
+            ? readAllRows(supabase
+                .from("devices")
+                .select("id, current_holder_id")
+                .eq("current_holder_type", "Dealer")
+                .in("current_holder_id", dealerIds)
+                .is("deleted_at", null)
+                .order("id"))
+            : Promise.resolve({ data: [], error: null }),
+          dealerIds.length
+            ? readAllRows(supabase
+                .from("installations")
+                .select(
+                  "id, dealer_id, installation_date, installation_status, installation_type"
+                )
+                .in("dealer_id", dealerIds)
+                .gte("installation_date", monthRange.start).lte("installation_date", monthRange.end)
+                .is("deleted_at", null)
+                .order("id"))
+            : Promise.resolve({ data: [], error: null }),
+          dealerIds.length
+            ? readAllRows(supabase
+                .from("dispatches")
+                .select("id, destination_dealer_id")
+                .eq("destination_type", "Dealer")
+                .in("destination_dealer_id", dealerIds)
+                .gte("dispatch_date", monthStartDate)
+                .is("deleted_at", null)
+                .order("id"))
+            : Promise.resolve({ data: [], error: null })
+        ])
+      );
+
+    for (const result of related) {
+      if (result.error) throw result.error;
+    }
+    const [{ data: secondarySales }, { data: stockDevices }, { data: installations }, { data: dispatches }] = related;
+
+    const stockCounts = countById(
+      (stockDevices ?? []) as Pick<Device, "id" | "current_holder_id">[],
+      (device) => device.current_holder_id
+    );
+    const dispatchCounts = countById(
+      (dispatches ?? []) as Pick<Dispatch, "id" | "destination_dealer_id">[],
+      (dispatch) => dispatch.destination_dealer_id
     );
 
-  for (const result of related) {
-    if (result.error) throw result.error;
-  }
-  const [{ data: secondarySales }, { data: stockDevices }, { data: installations }, { data: dispatches }] = related;
+    const secondarySalesByDealer = (
+      (secondarySales ?? []) as DealerSecondarySale[]
+    ).reduce<Record<string, DealerSecondarySale[]>>((acc, sale) => {
+      acc[sale.dealer_id] = acc[sale.dealer_id] ?? [];
+      acc[sale.dealer_id].push(sale);
+      return acc;
+    }, {});
+    const installationsByDealer = (
+      (installations ?? []) as DealerPerformanceInstallation[]
+    ).reduce<Record<string, DealerPerformanceInstallation[]>>((acc, installation) => {
+      if (installation.dealer_id) {
+        acc[installation.dealer_id] = acc[installation.dealer_id] ?? [];
+        acc[installation.dealer_id].push(installation);
+      }
 
-  const stockCounts = countById(
-    (stockDevices ?? []) as Pick<Device, "id" | "current_holder_id">[],
-    (device) => device.current_holder_id
-  );
-  const dispatchCounts = countById(
-    (dispatches ?? []) as Pick<Dispatch, "id" | "destination_dealer_id">[],
-    (dispatch) => dispatch.destination_dealer_id
-  );
-
-  const secondarySalesByDealer = (
-    (secondarySales ?? []) as DealerSecondarySale[]
-  ).reduce<Record<string, DealerSecondarySale[]>>((acc, sale) => {
-    acc[sale.dealer_id] = acc[sale.dealer_id] ?? [];
-    acc[sale.dealer_id].push(sale);
-    return acc;
-  }, {});
-  const installationsByDealer = (
-    (installations ?? []) as DealerPerformanceInstallation[]
-  ).reduce<Record<string, DealerPerformanceInstallation[]>>((acc, installation) => {
-    if (installation.dealer_id) {
-      acc[installation.dealer_id] = acc[installation.dealer_id] ?? [];
-      acc[installation.dealer_id].push(installation);
-    }
-
-    return acc;
-  }, {});
-  const dealerRows: DealerListItem[] = dealers.map((dealer) => ({
-    ...dealer,
-    actualDealerSalesThisMonth: countConfirmedSecondarySales(
-      secondarySalesByDealer[dealer.id] ?? [],
-      monthRange
-    ),
-    dealerStockCount: stockCounts[dealer.id] ?? 0,
-    dispatchedThisMonthCount: dispatchCounts[dealer.id] ?? 0,
-    issueReportedInstallations: countIssueReportedInstallations(
-      installationsByDealer[dealer.id] ?? [],
-      monthRange
-    ),
-    monthlyGap: targetGap(
-      dealer.monthly_installation_target,
-      countConfirmedSecondarySales(
+      return acc;
+    }, {});
+    const dealerRows: DealerListItem[] = dealers.map((dealer) => ({
+      ...dealer,
+      actualDealerSalesThisMonth: countConfirmedSecondarySales(
         secondarySalesByDealer[dealer.id] ?? [],
         monthRange
+      ),
+      dealerStockCount: stockCounts[dealer.id] ?? 0,
+      dispatchedThisMonthCount: dispatchCounts[dealer.id] ?? 0,
+      issueReportedInstallations: countIssueReportedInstallations(
+        installationsByDealer[dealer.id] ?? [],
+        monthRange
+      ),
+      monthlyGap: targetGap(
+        dealer.monthly_installation_target,
+        countConfirmedSecondarySales(
+          secondarySalesByDealer[dealer.id] ?? [],
+          monthRange
+        )
+      ),
+      needsReview:
+        isOverdueDate(dealer.next_dealer_review_date) ||
+        isOverdueDate(dealer.next_action_date) ||
+        Boolean(dealer.support_required)
+    }));
+    const totalDealerStock = dealerRows.reduce(
+      (sum, dealer) => sum + dealer.dealerStockCount,
+      0
+    );
+    const totalMonthlyDealerTarget = dealerRows.reduce(
+      (sum, dealer) => sum + (dealer.monthly_installation_target ?? 0),
+      0
+    );
+    const totalActualDealerSalesThisMonth = dealerRows.reduce(
+      (sum, dealer) => sum + dealer.actualDealerSalesThisMonth,
+      0
+    );
+    const totalMonthlyGap = targetGap(
+      totalMonthlyDealerTarget,
+      totalActualDealerSalesThisMonth
+    );
+    const dealersNeedingReview = dealerRows.filter(
+      (dealer) => dealer.needsReview
+    ).length;
+    const issueReportedInstallationCount = dealerRows.reduce(
+      (sum, dealer) => sum + dealer.issueReportedInstallations,
+      0
+    );
+    return {
+      cards: (
+        <>
+          {recordState === "active" && !error ? (
+            <>
+            {totalCount > pagination.pageSize && <p className="mb-3 text-sm text-slate-600">Total Dealers covers all matches. The other figures cover this page only.</p>}
+            <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            <KpiCard icon={Store} label="Total Dealers" value={totalCount} />
+            <KpiCard
+              icon={CheckCircle2}
+              label="Active Dealers"
+              value={
+                dealerRows.filter(
+                  (dealer) => simplifiedDealerStatus(dealer.dealer_status) === "Active"
+                ).length
+              }
+            />
+            <KpiCard
+              icon={Target}
+              label="Dealer sales target this month"
+              value={totalMonthlyDealerTarget}
+            />
+            <KpiCard
+              icon={Award}
+              label="Actual dealer sales this month"
+              value={totalActualDealerSalesThisMonth}
+            />
+            <KpiCard icon={FileSignature} label="Gap" value={totalMonthlyGap} />
+            <KpiCard
+              icon={Users}
+              label="Dealers needing review"
+              value={dealersNeedingReview}
+            />
+            <KpiCard icon={Boxes} label="Dealer Stock" value={totalDealerStock} />
+            <KpiCard
+              icon={UserRoundCheck}
+              label="Issue reported installations"
+              value={issueReportedInstallationCount}
+            />
+            </div>
+            </>
+          ) : null}
+
+        </>
+      ),
+      list: (
+        <div className="mt-6 rounded-lg border border-slate-200 bg-white shadow-sm">
+          <div className="flex items-center justify-between gap-3 border-b border-slate-200 px-4 py-3">
+            <h2 className="text-base font-semibold text-slate-950">
+              Dealer list
+            </h2>
+            <p className="text-sm text-slate-500">
+              {totalCount} found
+            </p>
+          </div>
+
+          {error ? (
+            <div className="p-4 text-sm leading-6 text-red-700">
+              {error.message}
+            </div>
+          ) : dealerRows.length === 0 ? (
+            <div className="p-8 text-center text-sm leading-6 text-slate-500">
+              No dealers match these filters. Reset filters or add a Dealer when
+              a new channel partner is being onboarded.
+            </div>
+          ) : (
+            <>
+              <div className="hidden overflow-x-auto md:block">
+                <table className="w-full min-w-[72rem] text-left text-sm">
+                  <thead className="bg-slate-50 text-xs font-semibold uppercase tracking-wide text-slate-500">
+                    <tr>
+                      <th className="px-4 py-3">Dealer</th>
+                      <th className="px-4 py-3">Type</th>
+                      <th className="px-4 py-3">Status</th>
+                      <th className="px-4 py-3">Location</th>
+                      <th className="px-4 py-3">Training</th>
+                      <th className="px-4 py-3">Agreement</th>
+                      <th className="px-4 py-3">Stock</th>
+                      <th className="px-4 py-3">Sales this month</th>
+                      <th className="px-4 py-3">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-200">
+                    {dealerRows.map((dealer) => (
+                      <tr key={dealer.id} className="align-top">
+                        <td className="px-4 py-3">
+                          <p className="font-semibold text-slate-950">
+                            {dealerPrimaryName(dealer)}
+                          </p>
+                          <p className="mt-1 text-xs text-slate-500">
+                            {dealer.dealer_code} · Contact: {dealer.dealer_name}
+                          </p>
+                          <p className="mt-1 text-xs text-slate-500">
+                            {dealer.contact_number}
+                          </p>
+                          {dealer.deleted_at ? (
+                            <p className="mt-1 text-xs font-medium text-amber-700">
+                              Deleted {formatDisplayDateTime(dealer.deleted_at)}
+                            </p>
+                          ) : null}
+                        </td>
+                        <td className="px-4 py-3 text-slate-600">
+                          {labelFor(dealer.dealer_type, dealerTypeOptions)}
+                        </td>
+                        <td className="px-4 py-3">
+                          <DealerStatusPill status={dealer.dealer_status} />
+                        </td>
+                        <td className="px-4 py-3 text-slate-600">
+                          <p>{compactDealerDistricts(dealer)}, {dealer.state}</p>
+                          <p className="mt-1 text-xs text-slate-400">
+                            {dealer.taluk_or_territory}
+                          </p>
+                        </td>
+                        <td className="px-4 py-3 text-slate-600">
+                          {labelFor(dealer.training_status, trainingStatusOptions)}
+                        </td>
+                        <td className="px-4 py-3 text-slate-600">
+                          {labelFor(
+                            dealer.dealer_agreement_status,
+                            dealerAgreementStatusOptions
+                          )}
+                        </td>
+                        <td className="px-4 py-3 text-slate-600">
+                          <p className="font-semibold text-slate-950">
+                            {dealer.dealerStockCount}
+                          </p>
+                          <p className="mt-1 text-xs text-slate-400">
+                            {dealer.dispatchedThisMonthCount} dispatched this month
+                          </p>
+                        </td>
+                        <td className="px-4 py-3 text-slate-600">
+                          <p className="font-semibold text-slate-950">
+                            {dealer.actualDealerSalesThisMonth}
+                          </p>
+                          <p className="mt-1 text-xs text-slate-400">
+                            {dealer.monthlyGap} gap
+                          </p>
+                        </td>
+                        <td className="px-4 py-3">
+                          <ActionButtons canWrite={canWrite} dealer={dealer} />
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+
+              <div className="divide-y divide-slate-200 md:hidden">
+                {dealerRows.map((dealer) => (
+                  <article className="p-4" key={dealer.id}>
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="min-w-0">
+                        <h3 className="truncate text-base font-semibold text-slate-950">
+                          {dealerPrimaryName(dealer)}
+                        </h3>
+                        <p className="mt-1 text-sm text-slate-500">
+                          {dealer.dealer_code} · Contact: {dealer.dealer_name}
+                        </p>
+                      </div>
+                      <DealerStatusPill status={dealer.dealer_status} />
+                    </div>
+                    <dl className="mt-4 grid grid-cols-2 gap-3 text-sm">
+                      <div>
+                        <dt className="text-slate-400">Location</dt>
+                        <dd className="mt-1 font-medium text-slate-700">
+                          {compactDealerDistricts(dealer)}
+                        </dd>
+                      </div>
+                      <div>
+                        <dt className="text-slate-400">Stock</dt>
+                        <dd className="mt-1 font-medium text-slate-700">
+                          {dealer.dealerStockCount}
+                        </dd>
+                      </div>
+                      <div>
+                        <dt className="text-slate-400">Sales this month</dt>
+                        <dd className="mt-1 font-medium text-slate-700">
+                          {dealer.actualDealerSalesThisMonth}
+                        </dd>
+                      </div>
+                      <div>
+                        <dt className="text-slate-400">Priority</dt>
+                        <dd className="mt-1 font-medium text-slate-700">
+                          {dealer.priority}
+                        </dd>
+                      </div>
+                      {dealer.deleted_at ? (
+                        <div className="col-span-2">
+                          <dt className="text-slate-400">Deleted</dt>
+                          <dd className="mt-1 font-medium text-amber-700">
+                            {formatDisplayDateTime(dealer.deleted_at)}
+                          </dd>
+                        </div>
+                      ) : null}
+                    </dl>
+                    <div className="mt-4">
+                      <ActionButtons canWrite={canWrite} dealer={dealer} />
+                    </div>
+                  </article>
+                ))}
+              </div>
+            </>
+          )}
+          {!error ? (
+            <NumberedPagination
+              basePath="/dealers"
+              label="dealers"
+              page={pagination.page}
+              pageSize={pagination.pageSize}
+              searchParams={params}
+              totalCount={totalCount}
+            />
+          ) : null}
+        </div>
       )
-    ),
-    needsReview:
-      isOverdueDate(dealer.next_dealer_review_date) ||
-      isOverdueDate(dealer.next_action_date) ||
-      Boolean(dealer.support_required)
-  }));
-  const totalDealerStock = dealerRows.reduce(
-    (sum, dealer) => sum + dealer.dealerStockCount,
-    0
-  );
-  const totalMonthlyDealerTarget = dealerRows.reduce(
-    (sum, dealer) => sum + (dealer.monthly_installation_target ?? 0),
-    0
-  );
-  const totalActualDealerSalesThisMonth = dealerRows.reduce(
-    (sum, dealer) => sum + dealer.actualDealerSalesThisMonth,
-    0
-  );
-  const totalMonthlyGap = targetGap(
-    totalMonthlyDealerTarget,
-    totalActualDealerSalesThisMonth
-  );
-  const dealersNeedingReview = dealerRows.filter(
-    (dealer) => dealer.needsReview
-  ).length;
-  const issueReportedInstallationCount = dealerRows.reduce(
-    (sum, dealer) => sum + dealer.issueReportedInstallations,
-    0
-  );
+    };
+  })().catch((cause: unknown) => {
+    console.error("[dealers] Could not load related records", cause);
+    return { cards: null, list: <p role="alert">Dealer figures unavailable. Refresh to retry.</p> };
+  });
+
   const canExportCsv = canDownloadCsv(currentUser);
   const csvExportHref = exportLink("/dealers/export", params);
 
@@ -514,45 +737,9 @@ export default async function DealersPage({ searchParams }: DealersPageProps) {
         </div>
       ) : null}
 
-      {recordState === "active" ? (
-        <>
-        {totalCount > pagination.pageSize && <p className="mb-3 text-sm text-slate-600">Total Dealers covers all matches. The other figures cover this page only.</p>}
-        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        <KpiCard icon={Store} label="Total Dealers" value={totalCount} />
-        <KpiCard
-          icon={CheckCircle2}
-          label="Active Dealers"
-          value={
-            dealerRows.filter(
-              (dealer) => simplifiedDealerStatus(dealer.dealer_status) === "Active"
-            ).length
-          }
-        />
-        <KpiCard
-          icon={Target}
-          label="Dealer sales target this month"
-          value={totalMonthlyDealerTarget}
-        />
-        <KpiCard
-          icon={Award}
-          label="Actual dealer sales this month"
-          value={totalActualDealerSalesThisMonth}
-        />
-        <KpiCard icon={FileSignature} label="Gap" value={totalMonthlyGap} />
-        <KpiCard
-          icon={Users}
-          label="Dealers needing review"
-          value={dealersNeedingReview}
-        />
-        <KpiCard icon={Boxes} label="Dealer Stock" value={totalDealerStock} />
-        <KpiCard
-          icon={UserRoundCheck}
-          label="Issue reported installations"
-          value={issueReportedInstallationCount}
-        />
-        </div>
-        </>
-      ) : null}
+      <Suspense key={JSON.stringify(["cards", params])} fallback={<p role="status">Loading dealer figures…</p>}>
+        {dealerContent.then(content => content.cards)}
+      </Suspense>
 
       <LiveFilterForm
         className="mt-6 rounded-lg border border-slate-200 bg-white p-4 shadow-sm"
@@ -781,174 +968,9 @@ export default async function DealersPage({ searchParams }: DealersPageProps) {
         </div>
       </LiveFilterForm>
 
-      <div className="mt-6 rounded-lg border border-slate-200 bg-white shadow-sm">
-        <div className="flex items-center justify-between gap-3 border-b border-slate-200 px-4 py-3">
-          <h2 className="text-base font-semibold text-slate-950">
-            Dealer list
-          </h2>
-          <p className="text-sm text-slate-500">
-            {totalCount} found
-          </p>
-        </div>
-
-        {error ? (
-          <div className="p-4 text-sm leading-6 text-red-700">
-            {error.message}
-          </div>
-        ) : dealerRows.length === 0 ? (
-          <div className="p-8 text-center text-sm leading-6 text-slate-500">
-            No dealers match these filters. Reset filters or add a Dealer when
-            a new channel partner is being onboarded.
-          </div>
-        ) : (
-          <>
-            <div className="hidden overflow-x-auto md:block">
-              <table className="w-full min-w-[72rem] text-left text-sm">
-                <thead className="bg-slate-50 text-xs font-semibold uppercase tracking-wide text-slate-500">
-                  <tr>
-                    <th className="px-4 py-3">Dealer</th>
-                    <th className="px-4 py-3">Type</th>
-                    <th className="px-4 py-3">Status</th>
-                    <th className="px-4 py-3">Location</th>
-                    <th className="px-4 py-3">Training</th>
-                    <th className="px-4 py-3">Agreement</th>
-                    <th className="px-4 py-3">Stock</th>
-                    <th className="px-4 py-3">Sales this month</th>
-                    <th className="px-4 py-3">Actions</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-200">
-                  {dealerRows.map((dealer) => (
-                    <tr key={dealer.id} className="align-top">
-                      <td className="px-4 py-3">
-                        <p className="font-semibold text-slate-950">
-                          {dealerPrimaryName(dealer)}
-                        </p>
-                        <p className="mt-1 text-xs text-slate-500">
-                          {dealer.dealer_code} · Contact: {dealer.dealer_name}
-                        </p>
-                        <p className="mt-1 text-xs text-slate-500">
-                          {dealer.contact_number}
-                        </p>
-                        {dealer.deleted_at ? (
-                          <p className="mt-1 text-xs font-medium text-amber-700">
-                            Deleted {formatDisplayDateTime(dealer.deleted_at)}
-                          </p>
-                        ) : null}
-                      </td>
-                      <td className="px-4 py-3 text-slate-600">
-                        {labelFor(dealer.dealer_type, dealerTypeOptions)}
-                      </td>
-                      <td className="px-4 py-3">
-                        <DealerStatusPill status={dealer.dealer_status} />
-                      </td>
-                      <td className="px-4 py-3 text-slate-600">
-                        <p>{compactDealerDistricts(dealer)}, {dealer.state}</p>
-                        <p className="mt-1 text-xs text-slate-400">
-                          {dealer.taluk_or_territory}
-                        </p>
-                      </td>
-                      <td className="px-4 py-3 text-slate-600">
-                        {labelFor(dealer.training_status, trainingStatusOptions)}
-                      </td>
-                      <td className="px-4 py-3 text-slate-600">
-                        {labelFor(
-                          dealer.dealer_agreement_status,
-                          dealerAgreementStatusOptions
-                        )}
-                      </td>
-                      <td className="px-4 py-3 text-slate-600">
-                        <p className="font-semibold text-slate-950">
-                          {dealer.dealerStockCount}
-                        </p>
-                        <p className="mt-1 text-xs text-slate-400">
-                          {dealer.dispatchedThisMonthCount} dispatched this month
-                        </p>
-                      </td>
-                      <td className="px-4 py-3 text-slate-600">
-                        <p className="font-semibold text-slate-950">
-                          {dealer.actualDealerSalesThisMonth}
-                        </p>
-                        <p className="mt-1 text-xs text-slate-400">
-                          {dealer.monthlyGap} gap
-                        </p>
-                      </td>
-                      <td className="px-4 py-3">
-                        <ActionButtons canWrite={canWrite} dealer={dealer} />
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-
-            <div className="divide-y divide-slate-200 md:hidden">
-              {dealerRows.map((dealer) => (
-                <article className="p-4" key={dealer.id}>
-                  <div className="flex items-start justify-between gap-3">
-                    <div className="min-w-0">
-                      <h3 className="truncate text-base font-semibold text-slate-950">
-                        {dealerPrimaryName(dealer)}
-                      </h3>
-                      <p className="mt-1 text-sm text-slate-500">
-                        {dealer.dealer_code} · Contact: {dealer.dealer_name}
-                      </p>
-                    </div>
-                    <DealerStatusPill status={dealer.dealer_status} />
-                  </div>
-                  <dl className="mt-4 grid grid-cols-2 gap-3 text-sm">
-                    <div>
-                      <dt className="text-slate-400">Location</dt>
-                      <dd className="mt-1 font-medium text-slate-700">
-                        {compactDealerDistricts(dealer)}
-                      </dd>
-                    </div>
-                    <div>
-                      <dt className="text-slate-400">Stock</dt>
-                      <dd className="mt-1 font-medium text-slate-700">
-                        {dealer.dealerStockCount}
-                      </dd>
-                    </div>
-                    <div>
-                      <dt className="text-slate-400">Sales this month</dt>
-                      <dd className="mt-1 font-medium text-slate-700">
-                        {dealer.actualDealerSalesThisMonth}
-                      </dd>
-                    </div>
-                    <div>
-                      <dt className="text-slate-400">Priority</dt>
-                      <dd className="mt-1 font-medium text-slate-700">
-                        {dealer.priority}
-                      </dd>
-                    </div>
-                    {dealer.deleted_at ? (
-                      <div className="col-span-2">
-                        <dt className="text-slate-400">Deleted</dt>
-                        <dd className="mt-1 font-medium text-amber-700">
-                          {formatDisplayDateTime(dealer.deleted_at)}
-                        </dd>
-                      </div>
-                    ) : null}
-                  </dl>
-                  <div className="mt-4">
-                    <ActionButtons canWrite={canWrite} dealer={dealer} />
-                  </div>
-                </article>
-              ))}
-            </div>
-          </>
-        )}
-        {!error ? (
-          <NumberedPagination
-            basePath="/dealers"
-            label="dealers"
-            page={pagination.page}
-            pageSize={pagination.pageSize}
-            searchParams={params}
-            totalCount={totalCount}
-          />
-        ) : null}
-      </div>
+      <Suspense key={JSON.stringify(["list", params])} fallback={<p role="status">Loading dealer records…</p>}>
+        {dealerContent.then(content => content.list)}
+      </Suspense>
     </section>
   );
 }
