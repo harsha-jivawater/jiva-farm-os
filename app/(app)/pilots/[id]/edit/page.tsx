@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { notFound } from "next/navigation";
 import {
   createPlannedPilotVisitAction,
@@ -204,6 +205,14 @@ export default async function EditPilotPage({
         title="Edit Pilot"
         description={pilotRow.pilot_code}
       />
+      {query.error?.includes("approved Final Pilot Report") && hasAnyRole(currentUser, ["R&D Head", "Admin"]) && (
+        <Link
+          className="mb-4 inline-block text-sm font-semibold text-brand-700 underline"
+          href={`/pilots/${pilotRow.id}?review_final=1#add-visit-report`}
+        >
+          Review the Final Pilot Report
+        </Link>
+      )}
       <PilotForm
         action={updateAction}
         cancelHref={`/pilots/${pilotRow.id}`}
