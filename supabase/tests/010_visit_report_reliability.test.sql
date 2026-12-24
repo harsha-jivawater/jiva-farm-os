@@ -1,6 +1,6 @@
 begin;
 set local search_path = public, extensions;
-select plan(8);
+select plan(11);
 
 insert into public.users(id, full_name, email, role, must_change_password)
 values
@@ -22,6 +22,7 @@ insert into public.planned_pilot_visits (pilot_id, visit_number, planned_visit_d
 values ('90000000-0000-4000-8000-000000000020',2,current_date,'Second visit','90000000-0000-4000-8000-000000000001','Crop Stage Visit','90000000-0000-4000-8000-000000000001');
 
 set local role authenticated;
+set local statement_timeout = '8s';
 select set_config('request.jwt.claims','{"sub":"90000000-0000-4000-8000-000000000001","email":"round-ra@jivawater.com","role":"authenticated"}',true);
 
 select is(public.get_visible_planned_visit_counts(current_date,p_q=>'Round test pilot')->>'total','2','filtered planned visit count');
@@ -54,6 +55,17 @@ select is(pg_temp.submit_report(2, '90000000-0000-4000-8000-000000000032')->>'cr
 select is(pg_temp.submit_report(2, '90000000-0000-4000-8000-000000000033')->>'id','90000000-0000-4000-8000-000000000032','a fresh form retry for the same visit returns the saved report');
 select is(public.get_visible_planned_visit_counts(current_date,p_q=>'Round test pilot')->>'completed','2','completed visits are counted after saving');
 select is((select count(*) from public.pilot_visits v join public.visit_reports r on r.id=v.visit_report_id and r.pilot_visit_id=v.id where v.pilot_id='90000000-0000-4000-8000-000000000020'),2::bigint,'each visit has its own report and retry creates no extra linked visit');
+reset role;
+insert into public.users(id,full_name,email,role,must_change_password)
+values ('90000000-0000-4000-8000-000000000004','Dispatch QA','dispatch-visit-qa@jivawater.com','Stock / Dispatch',false);
+set local role authenticated;
+select set_config('request.jwt.claims','{"sub":"90000000-0000-4000-8000-000000000004","email":"dispatch-visit-qa@jivawater.com","role":"authenticated"}',true);
+select is((select count(*) from public.pilots where id='90000000-0000-4000-8000-000000000020'),1::bigint,'dispatch can look up an active pilot');
+select is((select count(*) from public.pilot_visits where pilot_id='90000000-0000-4000-8000-000000000020'),0::bigint,'dispatch lookup does not grant visit access');
+reset role;
+update public.pilots set pilot_status='Closed - Inconclusive' where id='90000000-0000-4000-8000-000000000020';
+set local role authenticated;
+select is((select count(*) from public.pilots where id='90000000-0000-4000-8000-000000000020'),0::bigint,'dispatch cannot look up a closed pilot');
 reset role;
 select * from finish();
 rollback;
