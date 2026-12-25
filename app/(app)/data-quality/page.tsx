@@ -1,3 +1,5 @@
+import { reversedDelivery } from "@/lib/dispatches/chronology";
+import { readAllRows } from "@/lib/supabase/read-all-rows";
 import Link from "next/link";
 import {
   ArrowRight,
@@ -19,7 +21,7 @@ import { getCurrentInternalUser } from "@/lib/users/current-user";
 import { canViewModule } from "@/lib/users/permissions";
 import { normalizeIndianMobileNumber } from "@/lib/validation/mobile-number";
 
-const SCAN_LIMIT = 1000;
+
 const ISSUE_LIMIT = 50;
 
 type Severity = "Critical" | "Warning" | "Review";
@@ -44,6 +46,7 @@ type IssueGroup = {
   description: string;
   icon: LucideIcon;
   issues: DataQualityIssue[];
+  total: number;
   limited?: boolean;
   title: string;
 };
@@ -118,6 +121,12 @@ type PlannedVisitRow = {
 };
 
 type DispatchRow = {
+  id: string;
+  dispatch_code: string;
+  dispatch_date: string | null;
+  delivered_date: string | null;
+  device_id: string;
+  destination_type: string;
   dispatch_status: string;
   linked_farmer_lead_id: string | null;
   destination_farmer_lead_id: string | null;
@@ -207,6 +216,7 @@ function userLabel(userMap: Map<string, string>, userId: string | null) {
 
 function firstIssues(issues: DataQualityIssue[]) {
   return {
+    total: issues.length,
     issues: issues.slice(0, ISSUE_LIMIT),
     limited: issues.length > ISSUE_LIMIT
   };
@@ -354,7 +364,7 @@ function IssueGroupCard({ group }: { group: IssueGroup }) {
             ) : null}
           </div>
           <span className="rounded-full border border-slate-200 bg-white px-2.5 py-1 text-xs font-semibold text-slate-600">
-            {group.issues.length}
+            {group.total}
           </span>
         </div>
       </div>
@@ -400,57 +410,63 @@ export default async function DataQualityPage() {
     { data: plannedVisitData, error: plannedVisitError },
     { data: dispatchData, error: dispatchError },
     { data: marketingData, error: marketingError },
+    { data: warehouse, error: stockError },
+    { data: reports, error: reportError },
     { data: userData, error: userError }
   ] = await Promise.all([
-    supabase
+    readAllRows(supabase
       .from("farmer_leads")
       .select(
         "id, lead_code, farmer_name, mobile_number, state, district, village, full_address, lead_status, funnel_stage, owner_user_id, rsm_user_id, region_id, payment_confirmed, payment_confirmed_date, device_dispatched"
       )
       .is("deleted_at", null)
-      .limit(SCAN_LIMIT),
-    supabase
+      .order("id")),
+    readAllRows(supabase
       .from("dealers")
       .select(
         "id, dealer_code, dealer_name, firm_name, contact_number, dealer_status, dealer_owner_user_id, rsm_user_id, region_id, state, district, districts"
       )
       .is("deleted_at", null)
-      .limit(SCAN_LIMIT),
-    supabase
+      .order("id")),
+    readAllRows(supabase
       .from("institutions")
       .select(
         "id, institution_code, organization_name, organization_type, institution_status, account_owner_user_id, sales_head_user_id, primary_region_id, primary_state"
       )
       .is("deleted_at", null)
-      .limit(SCAN_LIMIT),
-    supabase
+      .order("id")),
+    readAllRows(supabase
       .from("pilots")
       .select(
         "id, pilot_code, pilot_name, pilot_status, pilot_owner_user_id, research_assistant_user_id, agronomist_user_id, rd_head_user_id, region_id, state, district, monitoring_start_date, expected_monitoring_end_date, baseline_report_link, soil_report_link, water_report_link"
       )
       .is("deleted_at", null)
-      .limit(SCAN_LIMIT),
-    supabase
+      .order("id")),
+    readAllRows(supabase
       .from("planned_pilot_visits")
       .select("pilot_id")
       .is("deleted_at", null)
-      .limit(SCAN_LIMIT),
-    supabase
+      .order("id")),
+    readAllRows(supabase
       .from("dispatches")
       .select(
-        "dispatch_status, linked_farmer_lead_id, destination_farmer_lead_id"
+        "id, dispatch_code, device_id, destination_type, dispatch_date, delivered_date, dispatch_status, linked_farmer_lead_id, destination_farmer_lead_id"
       )
       .neq("dispatch_status", "Cancelled")
       .is("deleted_at", null)
-      .limit(SCAN_LIMIT),
-    supabase
+      .order("id")),
+    readAllRows(supabase
       .from("marketing_requests")
       .select(
         "id, request_code, title, marketing_status, brief, brief_document_link, deadline_date, assigned_to_user_id"
       )
       .is("deleted_at", null)
-      .limit(SCAN_LIMIT),
-    supabase.from("users").select("id, full_name").limit(SCAN_LIMIT)
+      .order("id")),
+    readAllRows(supabase.from("devices").select("id").is("deleted_at", null)
+      .eq("current_holder_type", "Warehouse").order("id")),
+    readAllRows(supabase.from("visit_reports").select("pilot_id, planned_pilot_visit_id, report_type, report_status")
+      .is("deleted_at", null).order("id")),
+    readAllRows(supabase.from("users").select("id, full_name").order("id"))
   ]);
 
   const queryErrors = [
@@ -461,6 +477,8 @@ export default async function DataQualityPage() {
     ["planned_pilot_visits", plannedVisitError],
     ["dispatches", dispatchError],
     ["marketing_requests", marketingError],
+    ["devices", stockError],
+    ["visit_reports", reportError],
     ["users", userError]
   ] as const;
 
@@ -824,7 +842,55 @@ export default async function DataQualityPage() {
     })
   );
 
+  const inWarehouse = new Set((warehouse ?? []).map(row => row.id));
+  const discrepancies: DataQualityIssue[] = [];
+  for (const row of dispatches) {
+    const details: string[] = [];
+    if (reversedDelivery(row)) {
+      details.push(`Dispatched ${formatDisplayDate(row.dispatch_date)}, delivered ${formatDisplayDate(row.delivered_date)}.`);
+    }
+    if (row.destination_type === "Dealer" && row.dispatch_status === "Delivered" && inWarehouse.has(row.device_id)) {
+      details.push("Delivered to a dealer but currently recorded in the warehouse. Check return history.");
+    }
+    if (details.length) discrepancies.push({
+      id: row.id, href: `/dispatches/${row.id}`, recordName: row.dispatch_code,
+      title: "Verify dispatch history", details, severity: "Critical",
+      suggestedAction: "Compare shipping documents and physical stock before correcting this record."
+    });
+  }
+
+  const pilotWarnings: DataQualityIssue[] = [];
+  const visitCounts = new Set<string>();
+  const finals = new Map<string, string[]>();
+  const repeated = new Set<string>();
+  for (const report of reports ?? []) {
+    if (!report.pilot_id) continue;
+    if (report.planned_pilot_visit_id) {
+      const key = [report.pilot_id, report.planned_pilot_visit_id, report.report_type].join(":");
+      if (visitCounts.has(key)) repeated.add(report.pilot_id);
+      visitCounts.add(key);
+    }
+    if (report.report_type === "Final Pilot Report") {
+      finals.set(report.pilot_id, [...(finals.get(report.pilot_id) ?? []), report.report_status]);
+    }
+  }
+  for (const pilot of pilots) {
+    const statuses = finals.get(pilot.id) ?? [];
+    const details: string[] = [];
+    if (repeated.has(pilot.id)) details.push("A planned visit has multiple reports of the same type.");
+    if (statuses.length > 1) details.push("Multiple final reports are saved.");
+    if (["Final Report Reviewed", "Final Report Submitted"].includes(pilot.pilot_status) && !statuses.length)
+      details.push("The pilot status indicates a final report but no final report record was found.");
+    if (details.length) pilotWarnings.push({
+      id: pilot.id, href: `/pilots/${pilot.id}`, recordName: pilot.pilot_code,
+      title: "Check pilot reports", details, severity: "Review",
+      suggestedAction: "Compare report versions and evidence with the R&D team before making changes."
+    });
+  }
+
   const groups: IssueGroup[] = [
+    { title: "Dispatch and stock discrepancies", description: "Review dates and dealer deliveries against current custody.", icon: Truck, ...firstIssues(discrepancies) },
+    { title: "Pilot report discrepancies", description: "Check repeated reports and missing final reports.", icon: Wrench, ...firstIssues(pilotWarnings) },
     {
       description:
         "Same normalized phone number appears on more than one active Farmer Lead.",
@@ -876,9 +942,9 @@ export default async function DataQualityPage() {
     }
   ];
 
-  const visibleGroups = groups.filter((group) => group.issues.length > 0);
+  const visibleGroups = groups.filter((group) => group.total > 0);
   const totalIssues = groups.reduce(
-    (sum, group) => sum + group.issues.length,
+    (sum, group) => sum + group.total,
     0
   );
 
@@ -912,8 +978,7 @@ export default async function DataQualityPage() {
                 merge records, delete data, or change permissions.
               </p>
               <p className="mt-1 text-xs leading-5 text-slate-500">
-                Scans up to {SCAN_LIMIT.toLocaleString("en-IN")} active rows per
-                source and shows the first {ISSUE_LIMIT} warnings per group.
+                Scans all accessible records matching each check and shows the first {ISSUE_LIMIT} warnings per group.
               </p>
             </div>
           </div>
