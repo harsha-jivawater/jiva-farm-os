@@ -513,7 +513,7 @@ export default async function DealersPage({ searchParams }: DealersPageProps) {
               Dealer list
             </h2>
             <p className="text-sm text-slate-500">
-              {totalCount} found
+              {error ? "Count unavailable" : `${totalCount} found`}
             </p>
           </div>
 

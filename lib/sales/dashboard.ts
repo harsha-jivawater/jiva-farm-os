@@ -242,3 +242,16 @@ export function calculateSellThrough(sales: number, availableStock: number) {
 
   return Math.round((sales / availableStock) * 1000) / 10;
 }
+
+export function eligibleActivity(
+  eligible: ReadonlySet<string>,
+  sales: SecondarySaleDashboardRow[],
+  stock: { current_holder_id: string | null }[]
+) {
+  return {
+    secondaryRows: sales
+      .filter(row => row.dealer_id && eligible.has(row.dealer_id)),
+    currentStock: stock
+      .filter(row => row.current_holder_id && eligible.has(row.current_holder_id)).length
+  };
+}

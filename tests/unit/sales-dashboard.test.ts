@@ -1,3 +1,4 @@
+import { eligibleActivity } from "@/lib/sales/dashboard";
 import { describe, expect, it } from "vitest";
 import {
   aggregateApprovedTargets,
@@ -98,5 +99,16 @@ describe("sales dashboard helpers", () => {
     expect(calculateSellThrough(25, 100)).toBe(25);
     expect(calculateSellThrough(1, 3)).toBe(33.3);
     expect(calculateSellThrough(5, 0)).toBe(0);
+  });
+});
+
+it("includes only eligible dealer activity across 5,000 distributors", () => {
+  const ids = new Set(Array.from({ length: 5000 }, (_, i) => String(i)));
+  const dealers = ["0", "4999", "4999", "5000", null];
+  const rows = dealers.map(dealer_id => ({ dealer_id, sale_date: "2026-08-01" }));
+  const stock = dealers.map(current_holder_id => ({ current_holder_id }));
+  expect(eligibleActivity(ids, rows, stock)).toEqual({
+    secondaryRows: rows.slice(0, 3),
+    currentStock: 3
   });
 });
