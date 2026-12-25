@@ -924,6 +924,24 @@ export async function updateInstallationAction(id: string, formData: FormData) {
 
   const existing = existingData as Installation;
   let payload = installationPayloadFromForm(formData);
+  if (existing.installation_type === "Dealer Farmer Installation" &&
+      existing.installation_status !== "Planned" && existing.installation_status !== "Cancelled") {
+    if (payload.installation_status === "Cancelled") {
+      if (formData.get("dealer_return_confirmed") !== "on") {
+        redirectWithError(errorPath, "Confirm that the device is back with the original dealer before reversing this sale.");
+      }
+      const { error } = await supabase.rpc("reverse_dealer_installation", {
+        p_id: id, p_reason: String(formData.get("reversal_reason") ?? "").trim()
+      });
+      if (error) redirectWithError(errorPath, error.message);
+      for (const path of ["/sales", "/dealers", "/dealers/reporting", "/installations", "/devices", "/farmer-leads", "/my-pending-work"]) revalidatePath(path);
+      redirect(`/installations/${id}`);
+    }
+    if (payload.installation_status === "Planned" || payload.installation_type !== existing.installation_type ||
+        payload.farmer_lead_id !== existing.farmer_lead_id || payload.dispatch_id !== existing.dispatch_id) {
+      redirectWithError(errorPath, "A confirmed dealer sale cannot be reassigned. Ask Admin to review the original installation.");
+    }
+  }
   try {
     await applyUploadedFilesToPayload({
       fields: [{ fieldName: "installation_photo_link", kind: "image" }],

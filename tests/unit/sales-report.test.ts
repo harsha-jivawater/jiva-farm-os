@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { readSalesReportFilters, summarizeSalesReport, type SalesReportRow } from "@/lib/sales/report";
+import { matchesRsmScope, readSalesReportFilters, summarizeSalesReport, type SalesReportRow } from "@/lib/sales/report";
 
 function row(dispatchType: string, quantity = 1) {
   return { dispatch_type: dispatchType, quantity } as SalesReportRow;
@@ -22,4 +22,16 @@ describe("sales reporting", () => {
     ]);
     expect(summary).toEqual({ dealer: 4, farmer: 1, institution: 2, paidPilot: 1, total: 8 });
   });
+});
+
+it("uses the same destination and linked entities for both sales views", () => {
+  const scope = { dealerIds: new Set(["dealer"]), farmerLeadIds: new Set(["lead"]),
+    institutionIds: new Set(["institution"]), pilotIds: new Set(["pilot"]) };
+  const sale = row("Dealer Stock Dispatch");
+  expect(matchesRsmScope(sale, scope)).toBe(false);
+  for (const id of ["dealer", "institution", "pilot", "farmer_lead"]) {
+    for (const field of ["destination", "linked"]) {
+      expect(matchesRsmScope({ ...sale, [field + "_" + id + "_id"]: id === "farmer_lead" ? "lead" : id }, scope)).toBe(true);
+    }
+  }
 });

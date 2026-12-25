@@ -4,7 +4,7 @@ import { readAllRows } from "@/lib/supabase/read-all-rows";
 import { readDealerBatches } from "@/lib/dealers/read-batches";
 import { NumberedPagination } from "@/components/pagination/numbered-pagination";
 import { getPageNumber, getPaginationRange } from "@/lib/pagination";
-import { loadRsmEntityScope } from "@/lib/sales/report";
+import { loadRsmEntityScope, matchesRsmScope, type RsmEntityScope } from "@/lib/sales/report";
 import Link from "next/link";
 import {
   ArrowRight,
@@ -67,13 +67,6 @@ type DispatchRow = PrimarySaleDashboardRow & {
   linked_farmer_lead_id: string | null;
   linked_institution_id: string | null;
   linked_pilot_id: string | null;
-};
-
-type RsmEntityScope = {
-  dealerIds: Set<string>;
-  farmerLeadIds: Set<string>;
-  institutionIds: Set<string>;
-  pilotIds: Set<string>;
 };
 
 function paramValue(
@@ -240,19 +233,6 @@ function PrimarySalesChart({
   );
 }
 
-function dispatchMatchesRsmScope(row: DispatchRow, scope: RsmEntityScope) {
-  return (
-    scope.dealerIds.has(row.destination_dealer_id ?? "") ||
-    scope.dealerIds.has(row.linked_dealer_id ?? "") ||
-    scope.farmerLeadIds.has(row.destination_farmer_lead_id ?? "") ||
-    scope.farmerLeadIds.has(row.linked_farmer_lead_id ?? "") ||
-    scope.institutionIds.has(row.destination_institution_id ?? "") ||
-    scope.institutionIds.has(row.linked_institution_id ?? "") ||
-    scope.pilotIds.has(row.destination_pilot_id ?? "") ||
-    scope.pilotIds.has(row.linked_pilot_id ?? "")
-  );
-}
-
 async function loadPrimaryDispatches(
   supabase: Awaited<ReturnType<typeof createClient>>,
   rsmScope: RsmEntityScope | null
@@ -274,7 +254,7 @@ async function loadPrimaryDispatches(
     const batch = (data ?? []) as DispatchRow[];
     rows.push(
       ...(rsmScope
-        ? batch.filter((row) => dispatchMatchesRsmScope(row, rsmScope))
+        ? batch.filter((row) => matchesRsmScope(row, rsmScope))
         : batch)
     );
     if (batch.length < 1000) break;

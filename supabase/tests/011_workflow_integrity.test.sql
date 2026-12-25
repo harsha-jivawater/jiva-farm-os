@@ -1,0 +1,10 @@
+begin;
+set local search_path=public,extensions;
+select plan(5);
+select ok(not has_function_privilege('anon','public.reverse_dealer_installation(uuid,text)','execute'),'No anonymous reversals');
+select ok(not has_function_privilege('authenticated','private.refresh_due_lead_tasks()','execute'),'Reconciliation is internal');
+select throws_ok($$select public.reverse_dealer_installation(gen_random_uuid(),'missing actor')$$,'P0001','Only Admin can reverse a dealer installation.','No reversal without Admin');
+select lives_ok('select private.refresh_due_lead_tasks()','Repeat reconciliation safely');
+select ok(exists(select from cron.job where jobname='farm-due-lead-tasks' and active),'Daily reconciliation enabled');
+select * from finish();
+rollback;
