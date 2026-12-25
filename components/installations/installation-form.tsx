@@ -446,6 +446,17 @@ export function InstallationForm({
                 </option>
               ))}
             </select>
+            {installation?.installation_type === "Dealer Farmer Installation" &&
+              !["Planned", "Cancelled"].includes(installation.installation_status) && (
+              <details className="mt-2 text-sm text-slate-700">
+                <summary className="cursor-pointer font-semibold">Reverse a dealer sale (Admin)</summary>
+                <p className="my-2">Select Cancelled and save to reverse only this sale. This returns stock to the dealer and cancels pending follow-ups. Other edits will be ignored.</p>
+                <label><input type="checkbox" name="dealer_return_confirmed" /> I verified the device is with the original dealer.</label>
+                <label className="mt-2 block">Reason for reversal
+                  <input name="reversal_reason" maxLength={500} className={inputClassName()} />
+                </label>
+              </details>
+            )}
           </div>
 
           <div>

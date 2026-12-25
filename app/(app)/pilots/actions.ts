@@ -1126,6 +1126,10 @@ export async function createPilotAction(formData: FormData) {
     );
   }
 
+  if (["Final Report Reviewed", "Final Report Submitted"].includes(payload.pilot_status ?? "")) {
+    redirectWithError(errorPath, "Create the pilot first. Submit its Final Pilot Report from the pilot page.");
+  }
+
   if (payload.pilot_status === "Closed - Successful") {
     redirectWithError(
       errorPath,
@@ -1296,6 +1300,18 @@ export async function updatePilotAction(id: string, formData: FormData) {
       errorPath,
       "Pilot owner must be Agronomist, Research Assistant, or R&D Head."
     );
+  }
+
+  if (payload.pilot_status !== existingPilot.pilot_status) {
+    if (payload.pilot_status === "Final Report Reviewed" && !(await hasApprovedFinalReportByRdHead(supabase, id))) {
+      redirectWithError(errorPath, "This stage requires an approved Final Pilot Report. Review the report on the pilot page.");
+    }
+    if (payload.pilot_status === "Final Report Submitted") {
+      const { data, error } = await supabase.from("visit_reports").select("id")
+        .eq("pilot_id", id).eq("report_type", "Final Pilot Report")
+        .eq("report_status", "Submitted").is("deleted_at", null).limit(1);
+      if (error || !data?.length) redirectWithError(errorPath, "Submit the Final Pilot Report on the pilot page before selecting this stage.");
+    }
   }
 
   if (

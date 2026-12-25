@@ -1,3 +1,4 @@
+import { workAge } from "@/lib/work-age";
 import Link from "next/link";
 import {
   Activity,
@@ -865,7 +866,8 @@ function DetailLine({
   );
 }
 
-function PendingItemCard({ item }: { item: PendingWorkItem }) {
+function PendingItemCard({ item, team = false }: { item: PendingWorkItem; team?: boolean }) {
+  const age = workAge(item.dueDate, todayDate(), team);
   return (
     <Link
       className="group block rounded-lg border border-slate-200 bg-white p-4 shadow-sm transition hover:border-brand-200 hover:bg-brand-50/30"
@@ -882,6 +884,11 @@ function PendingItemCard({ item }: { item: PendingWorkItem }) {
           ) : null}
           <div className="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-xs text-slate-500">
             <DetailLine label="Status" value={item.status} />
+            {age && (
+              <span className="font-semibold text-amber-800">
+                {age}
+              </span>
+            )}
             <DetailLine label="Due" value={displayDate(item.dueDate)} />
           </div>
           <p className="mt-3 text-sm leading-6 text-slate-700">
@@ -1797,7 +1804,7 @@ function mapPilotWorkItem(item: PilotWorkItemRow): PendingWorkItem {
     assignmentUserIds,
     businessKey: item.business_key,
     dueDate: item.due_at,
-    href: pilotId ? `/pilots/${pilotId}#visit-reports` : "/pilots",
+    href: pilotId ? `/pilots/${pilotId}/reports/${item.source_id}` : "/pilots",
     id: `report-review-${item.source_id}`,
     nextAction: "Review the submitted visit report and update its status.",
     ownerUserId: item.assignee_user_id,
@@ -2626,6 +2633,9 @@ export default async function MyPendingWorkPage({
   );
   const myItemCount = itemCount(myGroups);
   const totalItems = myItemCount;
+  const dated = myGroups.flatMap(group => group.items).filter(item => item.dueDate);
+  const overdue = dated.filter(item => item.dueDate! < today).length;
+  const dueToday = dated.filter(item => item.dueDate === today).length;
   const teamSectionTitle = isOversightUser(currentUser)
     ? "Oversight"
     : "Team Actions";
@@ -2655,6 +2665,7 @@ export default async function MyPendingWorkPage({
           <p className="mt-2 text-2xl font-semibold text-slate-950">
             {myItemCount}
           </p>
+          <p className="mt-1 text-xs text-slate-600">Shown below · {overdue} overdue · {dueToday} due today</p>
         </div>
         {isSupervisoryUser(currentUser) ? (
           <div className="rounded-lg border border-slate-200 bg-white p-4 shadow-sm">
@@ -2776,7 +2787,7 @@ export default async function MyPendingWorkPage({
                         group.items.length ? (
                           <>
                             {group.items.map((item) => (
-                              <PendingItemCard
+                              <PendingItemCard team
                                 item={item}
                                 key={`${group.title}-${item.id}`}
                               />

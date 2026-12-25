@@ -46,7 +46,7 @@ export type SalesReportRsm = {
   state: string | null;
 };
 
-type RsmEntityScope = {
+export type RsmEntityScope = {
   dealerIds: Set<string>;
   farmerLeadIds: Set<string>;
   institutionIds: Set<string>;
@@ -104,7 +104,10 @@ export async function loadRsmEntityScope(
   } satisfies RsmEntityScope;
 }
 
-function matchesRsmScope(row: SalesReportRow, scope: RsmEntityScope) {
+export function matchesRsmScope(row: Pick<SalesReportRow,
+  "destination_dealer_id" | "linked_dealer_id" | "destination_farmer_lead_id" |
+  "linked_farmer_lead_id" | "destination_institution_id" | "linked_institution_id" |
+  "destination_pilot_id" | "linked_pilot_id">, scope: RsmEntityScope) {
   return (
     scope.dealerIds.has(row.destination_dealer_id ?? "") ||
     scope.dealerIds.has(row.linked_dealer_id ?? "") ||

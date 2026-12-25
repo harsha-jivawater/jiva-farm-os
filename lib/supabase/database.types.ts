@@ -3379,6 +3379,10 @@ export type Database = {
     };
     Views: Record<string, never>;
     Functions: {
+      reverse_dealer_installation: {
+        Args: { p_id: string; p_reason: string };
+        Returns: undefined;
+      };
       start_pilot_round_two: { Args: { parent_id: string }; Returns: string };
       get_sales_forecast_summary: {
         Args: { p_month_start: string };
