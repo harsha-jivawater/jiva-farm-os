@@ -15,7 +15,7 @@ import DataQualityPage from "@/app/(app)/data-quality/page";
 
 const sources = [
   "farmer_leads", "dealers", "institutions", "pilots",
-  "planned_pilot_visits", "dispatches", "marketing_requests", "users"
+  "planned_pilot_visits", "dispatches", "marketing_requests", "devices", "visit_reports", "users"
 ];
 
 function clientWithFailure(failedSource?: string, rows: Record<string, unknown[]> = {}) {
@@ -24,6 +24,8 @@ function clientWithFailure(failedSource?: string, rows: Record<string, unknown[]
     const result = { data: table === failedSource ? null : rows[table] ?? [], error: table === failedSource ? error : null };
     const query: unknown = new Proxy({}, {
       get(_, property) {
+        if (property === "range") return (start: number, end: number) =>
+          Promise.resolve({ ...result, data: result.data?.slice(start, end + 1) ?? null });
         if (property === "then") return Promise.resolve(result).then.bind(Promise.resolve(result));
         return () => query;
       }
@@ -84,4 +86,30 @@ describe("data quality loading", () => {
     expect(html).not.toContain('role="alert"');
     expect(html).not.toContain("No data quality warnings found");
   });
+});
+
+it("reconciles later pages and counts warnings beyond the display limit", async () => {
+  clientWithFailure(undefined, {
+    devices: [{ id: "stock" }],
+    dispatches: Array.from({ length: 1051 }, (_, index) => ({
+      id: String(index), dispatch_code: "D-" + index,
+      device_id: "stock", destination_type: "Dealer", dispatch_status: "Delivered",
+      dispatch_date: "2026-09-08", delivered_date: "2026-08-28"
+    }))
+  });
+  const html = renderToStaticMarkup(await DataQualityPage());
+  expect(html).toContain("1051");
+  expect(html).toContain("currently recorded in the warehouse");
+  expect(html).toContain("Showing first 50");
+  expect(html).not.toContain("D-1050");
+});
+
+it("flags repeated visit reports and absent final reports together", async () => {
+  clientWithFailure(undefined, {
+    pilots: [{id: "a", pilot_code: "P1", pilot_status: "Final Report Reviewed"}],
+    visit_reports: [1, 2].map(() => ({ pilot_id: "a", planned_pilot_visit_id: "v", report_type: "Monitoring" }))
+  });
+  const html = renderToStaticMarkup(await DataQualityPage());
+  expect(html).toContain("multiple reports");
+  expect(html).toContain("no final report record");
 });

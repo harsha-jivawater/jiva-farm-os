@@ -1,5 +1,6 @@
 "use server";
 
+import { dateError, reversedDelivery } from "@/lib/dispatches/chronology";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import {
@@ -1592,6 +1593,8 @@ export async function createDispatchAction(formData: FormData) {
     redirectWithError("/dispatches/new", validationError);
   }
 
+  if (reversedDelivery(payload)) redirectWithError("/dispatches/new", dateError);
+
   const profile = await getCurrentProfile(supabase, "/dispatches/new");
   if (
     effectiveRoute === "Admin Manual Exception" &&
@@ -2054,6 +2057,8 @@ export async function updateDispatchAction(id: string, formData: FormData) {
   }
 
   const existing = existingData as Dispatch;
+  if (reversedDelivery(payload, existing)) redirectWithError(`/dispatches/${id}/edit`, dateError);
+
 
   if (
     effectiveRoute === "Admin Manual Exception" &&
@@ -2686,6 +2691,17 @@ export async function updateDealerDispatchGroupLogisticsAction(
   const submittedReference = textValue(formData, "dispatch_reference_number");
   const submittedExpectedDate = textValue(formData, "expected_delivery_date");
   const submittedRemarks = textValue(formData, "delivery_remarks");
+
+  // Check every serial before changing any row in the shipment.
+  for (const { row } of preparedRows) {
+    const dispatch_date = submittedDispatchDate ?? row.dispatch_date ?? now;
+    const delivered_date = targetStatus === "Delivered"
+      ? submittedDeliveredDate ?? row.delivered_date ?? dispatch_date
+      : row.delivered_date;
+    if (reversedDelivery({ dispatch_date, delivered_date }, row)) {
+      redirectWithError(errorPath, row.dispatch_code + " — " + dateError);
+    }
+  }
 
   for (const { device, row } of preparedRows) {
     const rowWasMoved = hasMovedDeviceFromWarehouse(row.dispatch_status);
