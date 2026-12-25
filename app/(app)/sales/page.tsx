@@ -1,3 +1,4 @@
+import { eligibleActivity } from "@/lib/sales/dashboard";
 import { Suspense } from "react";
 import { readAllRows } from "@/lib/supabase/read-all-rows";
 import { readDealerBatches } from "@/lib/dealers/read-batches";
@@ -282,6 +283,28 @@ async function loadPrimaryDispatches(
   return rows;
 }
 
+// For overall sales, read each visible activity row once instead of
+// issuing two requests per 100 dealers. Intersect with the same eligible IDs
+// used by the regional path before calculating any totals.
+async function loadOverallActivity(
+  supabase: Awaited<ReturnType<typeof createClient>>,
+  ids: string[],
+  start: string,
+  endExclusive: string
+) {
+  const eligible = new Set(ids);
+  const [sales, stock] = await Promise.all([
+    readAllRows(supabase.from("secondary_sales").select("dealer_id,sale_date")
+      .eq("sale_status", "Confirmed").gte("sale_date", start)
+      .lt("sale_date", endExclusive).order("id")),
+    readAllRows(supabase.from("devices").select("current_holder_id")
+      .eq("current_holder_type", "Dealer").is("deleted_at", null).order("id"))
+  ]);
+  if (sales.error) throw sales.error;
+  if (stock.error) throw stock.error;
+  return eligibleActivity(eligible, sales.data ?? [], stock.data ?? []);
+}
+
 async function loadSecondarySales(
   supabase: Awaited<ReturnType<typeof createClient>>,
   dealerIds: string[],
@@ -409,18 +432,27 @@ export default async function SalesPage({ searchParams }: SalesPageProps) {
       ? loadRsmEntityScope(supabase, selectedRsmId)
       : Promise.resolve(null);
     const ids = dealerData.then(rows => rows.map(dealer => dealer.id));
-    const [dealers, targetResult, dispatchRows, secondaryRows, pendingResult, currentStock] =
+    const activity = ids.then(async values => {
+      if (!selectedRsmId && !scope.orFilter && !scope.noRecords && values.length > 100) {
+        return loadOverallActivity(supabase, values, range.start, range.endExclusive);
+      }
+      const [secondaryRows, counts] = await Promise.all([
+        readDealerBatches(values, batch =>
+          loadSecondarySales(supabase, batch, range.start, range.endExclusive)
+        ),
+        readDealerBatches(values, async batch =>
+          [await loadCurrentDealerStockCount(supabase, batch)]
+        )
+      ]);
+      return { secondaryRows, currentStock: counts.reduce((sum, n) => sum + n, 0) };
+    });
+    const [dealers, targetResult, dispatchRows, { secondaryRows, currentStock }, pendingResult] =
       await Promise.all([
         dealerData,
         readAllRows(targetQuery.order("id")),
         entityScope.then(scope => loadPrimaryDispatches(supabase, scope)),
-        ids.then(values => readDealerBatches(values, batch =>
-          loadSecondarySales(supabase, batch, range.start, range.endExclusive)
-        )),
-        pendingTargetQuery,
-        ids.then(values => readDealerBatches(values, async batch =>
-          [await loadCurrentDealerStockCount(supabase, batch)]
-        )).then(counts => counts.reduce((sum, n) => sum + n, 0))
+        activity,
+        pendingTargetQuery
       ]);
 
     if (targetResult.error) throw targetResult.error;
