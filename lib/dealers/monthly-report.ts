@@ -1,3 +1,5 @@
+import { readAllRows } from "@/lib/supabase/read-all-rows";
+import { readDealerBatches } from "@/lib/dealers/read-batches";
 import { applyLocationFilter } from "@/lib/filters/location";
 import type { createClient } from "@/lib/supabase/server";
 import type { RecordScope } from "@/lib/users/record-scope";
@@ -11,7 +13,6 @@ import {
   trainingStatusOptions
 } from "@/lib/dealers/options";
 import type { DealerFilters } from "@/lib/dealers/types";
-import { CSV_EXPORT_LIMIT } from "@/lib/export/csv";
 
 type SupabaseClient = Awaited<ReturnType<typeof createClient>>;
 
@@ -553,7 +554,7 @@ export async function loadDealerMonthlyReport({
     .is("deleted_at", null)
     .order("firm_name", { ascending: true })
     .order("dealer_name", { ascending: true })
-    .limit(CSV_EXPORT_LIMIT);
+    .order("id", { ascending: true });
 
   if (scope.noRecords) {
     dealerQuery = dealerQuery.is("id", null);
@@ -605,7 +606,7 @@ export async function loadDealerMonthlyReport({
     );
   }
 
-  const { data: dealerData, error: dealerError } = await dealerQuery;
+  const { data: dealerData, error: dealerError } = await readAllRows(dealerQuery);
 
   if (dealerError) {
     throw dealerError;
@@ -646,31 +647,31 @@ export async function loadDealerMonthlyReport({
     saleRows,
     currentStockRows
   ] = await Promise.all([
-    loadOpeningMovementRows({
+    readDealerBatches(dealerIds, (dealerIds) => loadOpeningMovementRows({
       dealerIds,
       direction: "to",
       startDate: fullRange.start,
       supabase
-    }),
-    loadOpeningMovementRows({
+    })),
+    readDealerBatches(dealerIds, (dealerIds) => loadOpeningMovementRows({
       dealerIds,
       direction: "from",
       startDate: fullRange.start,
       supabase
-    }),
-    loadMonthlyProcurementMovements({
+    })),
+    readDealerBatches(dealerIds, (dealerIds) => loadMonthlyProcurementMovements({
       dealerIds,
       endDate: fullRange.end,
       startDate: fullRange.start,
       supabase
-    }),
-    loadMonthlyDealerSales({
+    })),
+    readDealerBatches(dealerIds, (dealerIds) => loadMonthlyDealerSales({
       dealerIds,
       endDate: fullRange.end,
       startDate: fullRange.start,
       supabase
-    }),
-    loadCurrentDealerStock({ dealerIds, supabase })
+    })),
+    readDealerBatches(dealerIds, (dealerIds) => loadCurrentDealerStock({ dealerIds, supabase }))
   ]);
 
   const dealerIdSet = new Set(dealerIds);
@@ -765,6 +766,22 @@ export async function loadDealerMonthlyReport({
     totalSales: 0
   };
 
+  const purchases = new Map<string, string[]>();
+  for (const movements of [openingInboundRows, procurementRows]) {
+    for (const movement of movements) {
+      if (movement.movement_type !== "Dispatch" || !movement.to_holder_id) continue;
+      const dates = purchases.get(movement.to_holder_id) ?? [];
+      dates.push(movement.movement_date);
+      purchases.set(movement.to_holder_id, dates);
+    }
+  }
+  const aging = new Map<string, Map<DealerStockAgeBucket, number>>();
+  for (const device of stockAgingRows) {
+    const buckets = aging.get(device.dealerId) ?? new Map<DealerStockAgeBucket, number>();
+    buckets.set(device.ageBucket, (buckets.get(device.ageBucket) ?? 0) + 1);
+    aging.set(device.dealerId, buckets);
+  }
+
   for (const dealer of dealers) {
     const openingStock = countMapValue(openingStockCounts, dealer.id);
     const procurementCounts =
@@ -780,13 +797,8 @@ export async function loadDealerMonthlyReport({
           : "First Order"
         : "";
     const currentStock = countMapValue(currentStockCounts, dealer.id);
-    const purchaseDates = [...openingInboundRows, ...procurementRows]
-      .filter((movement) => movement.movement_type === "Dispatch" && movement.to_holder_id === dealer.id)
-      .map((movement) => movement.movement_date)
-      .sort();
-    const dealerStock = stockAgingRows.filter((device) => device.dealerId === dealer.id);
-    const countBucket = (bucket: DealerStockAgeBucket) =>
-      dealerStock.filter((device) => device.ageBucket === bucket).length;
+    const purchaseDates = (purchases.get(dealer.id) ?? []).sort();
+    const countBucket = (bucket: DealerStockAgeBucket) => aging.get(dealer.id)?.get(bucket) ?? 0;
 
     dealerRows.push({
       age0To30: countBucket("0–30 days"),

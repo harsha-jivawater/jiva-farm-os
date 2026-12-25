@@ -159,3 +159,24 @@ describe("dealer report pagination", () => {
     }
   });
 });
+
+it("includes the last of 5,001 onboarded distributors with tied names", async () => {
+  const dealers = Array.from({ length: 5001 }, (_, i) => ({
+    id: String(i).padStart(5, "0"), dealer_code: String(i), dealer_name: "Same",
+    firm_name: "Same", dealer_status: "Active", deleted_at: null
+  }));
+  const client = pagedClient({
+    dealers, device_movements: [], secondary_sales: [],
+    devices: [{ id: "stock", current_holder_id: "05000", current_holder_type: "Dealer",
+      serial_number: "last", product_model: "Vipasa", deleted_at: null,
+      last_movement_date: null, dispatch_date: null }]
+  });
+  const report = await loadDealerMonthlyReport({
+    filters: readDealerMonthlyReportFilters({ year: "2026", month: "9" }),
+    scope: {}, supabase: client as unknown as Parameters<typeof loadDealerMonthlyReport>[0]["supabase"]
+  });
+  expect(report.summary.dealerCount).toBe(5001);
+  expect(report.dealerRows.at(-1)).toMatchObject({ dealerId: "05000", currentStock: 1, ageDateMissing: 1 });
+  expect(report.rows).toHaveLength(10002);
+  expect(report.stockAgingRows).toHaveLength(1);
+});

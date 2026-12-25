@@ -100,3 +100,21 @@ describe("complete ordered result sets", () => {
     expect(leadRequests[0].filters).toContainEqual(["or", "owner_user_id.eq.sales,created_by_user_id.eq.sales"]);
   });
 });
+
+describe("sales scope", () => {
+  it("retains later RSM assignments and rejects incomplete results", async () => {
+    const { loadRsmEntityScope } = await import("@/lib/sales/report");
+    const tables = { dealers: rows(5001), farmer_leads: rows(1001), institutions: rows(1000), pilots: rows(2000) };
+    const { client, requests } = clientFor(tables);
+    const scope = await loadRsmEntityScope(asClient(client), "rsm");
+    expect(scope.dealerIds.has("05000")).toBe(true);
+    expect(scope.farmerLeadIds.size).toBe(1001);
+    expect(scope.pilotIds.size).toBe(2000);
+    expect(scope.institutionIds.size).toBe(1000);
+    for (const request of requests) {
+      expect(request.filters).toContainEqual(["eq", "rsm_user_id", "rsm"]);
+      expect(request.filters).toContainEqual(["is", "deleted_at", null]);
+    }
+    await expect(loadRsmEntityScope(asClient(clientFor(tables, 1000).client), "rsm")).rejects.toBe(failure);
+  });
+});
