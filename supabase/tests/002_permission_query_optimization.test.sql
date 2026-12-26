@@ -28,7 +28,7 @@ select ok(
 select ok(
   pg_get_functiondef(
     'public.get_pilots_page_kpis(text,text,text,text,text,text,text,uuid,uuid,uuid,uuid,uuid,uuid,boolean)'::regprocedure
-  ) not like '%select public.is_admin()%',
+  ) !~* '\(\s*select\s+public\.(is_[a-z_]+|get_current_user_id|current_region_id|current_state)\(\)\s*\)',
   'pilot KPI helper calls avoid nested scalar plans'
 );
 select ok(
