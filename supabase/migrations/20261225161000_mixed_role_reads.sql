@@ -17,6 +17,26 @@ alter policy work_items_select_read_model_shadow on public.work_items using (
  when (select c.is_admin from public.current_work_item_user_context() c where c.user_id is not null limit 1) then true
  when category in ('sales','pilots') and (select c.is_management from public.current_work_item_user_context() c where c.user_id is not null limit 1) then true
  when category='sales' and (select c.is_sales_head from public.current_work_item_user_context() c where c.user_id is not null limit 1) then true
+ when category='pilots' and (select c.is_rd_head from public.current_work_item_user_context() c where c.user_id is not null limit 1) then true
  else public.can_read_work_item(category,action_type,source_table,source_id,assignee_user_id,rsm_user_id,region_id,state)
  end
 );
+
+-- Keep existing KPI filters, including the correlated staff lookup.
+do $migration$
+declare
+  definition text;
+  helper text;
+begin
+  select pg_get_functiondef(p.oid) into strict definition
+  from pg_proc p where p.pronamespace = 'public'::regnamespace
+    and p.proname = 'get_pilots_page_kpis';
+  foreach helper in array array['is_admin','is_management','is_sales_head','is_rd_head',
+    'is_viewer','is_research_assistant','is_agronomist','is_rsm','is_salesperson',
+    'get_current_user_id','current_region_id','current_state']
+  loop
+    definition := replace(definition, 'public.' || helper || '()', '(select public.' || helper || '())');
+  end loop;
+  execute definition;
+end
+$migration$;
