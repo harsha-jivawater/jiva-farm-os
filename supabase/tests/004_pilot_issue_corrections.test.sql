@@ -32,7 +32,13 @@ select ok(
   (
     select regexp_replace(qual, '[()]', '', 'g') like
       '%SELECT is_agronomist OR is_viewer OR is_admin OR is_management OR is_sales_head OR is_rd_head OR is_accounts OR is_stock_dispatch%'
-      and regexp_count(qual, 'SELECT') = 1
+      and regexp_count(qual, 'SELECT') = 5
+      and qual like '%SELECT is_rsm()%'
+      and qual like '%SELECT is_salesperson()%'
+      and qual like '%SELECT is_research_assistant()%'
+      and qual like '%SELECT (get_current_user_role()%'
+      and qual like '%owner_user_id = get_current_user_id()%'
+      and qual like '%created_by_user_id = get_current_user_id()%'
     from pg_policies
     where schemaname = 'public'
       and tablename = 'farmer_leads'
