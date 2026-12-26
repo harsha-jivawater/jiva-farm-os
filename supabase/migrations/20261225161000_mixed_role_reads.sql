@@ -27,6 +27,7 @@ do $migration$
 declare
   definition text;
   helper text;
+  fields text := '';
 begin
   select pg_get_functiondef(p.oid) into strict definition
   from pg_proc p where p.pronamespace = 'public'::regnamespace
@@ -35,8 +36,15 @@ begin
     'is_viewer','is_research_assistant','is_agronomist','is_rsm','is_salesperson',
     'get_current_user_id','current_region_id','current_state']
   loop
-    definition := replace(definition, 'public.' || helper || '()', '(select public.' || helper || '())');
+    fields := fields || 'public.' || helper || '() as ' || helper || ',';
+    definition := replace(definition, 'public.' || helper || '()', 'staff.' || helper);
+
   end loop;
-  execute definition;
+  if definition not like '%with scoped as (%from public.pilots p%' then
+    raise exception 'Unexpected Pilots KPI structure';
+  end if;
+  definition := replace(definition, 'with scoped as (',
+    'with staff_context as materialized (select ' || rtrim(fields, ',') || '), scoped as (');
+  execute replace(definition, 'from public.pilots p', 'from public.pilots p cross join staff_context staff');
 end
 $migration$;
