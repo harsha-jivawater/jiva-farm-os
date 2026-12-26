@@ -1,3 +1,4 @@
+import { observedFetch } from "./observed-fetch";
 import { cookies } from "next/headers";
 import { cache } from "react";
 import { createServerClient, type SetAllCookies } from "@supabase/ssr";
@@ -19,6 +20,7 @@ export const createClient = cache(async function createClient() {
   };
 
   return createServerClient<Database>(url, anonKey, {
+    global: { fetch: observedFetch },
     cookies: {
       getAll() {
         return cookieStore.getAll();

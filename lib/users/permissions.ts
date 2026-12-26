@@ -330,7 +330,7 @@ export function canWriteModule(
   user: RoleCapableUser | null | undefined,
   module: ModuleKey
 ) {
-  return isAdmin(user) || hasAnyRole(user, moduleWriteRoles[module]);
+  return canViewModule(user, module) && (isAdmin(user) || hasAnyRole(user, moduleWriteRoles[module]));
 }
 
 export function canManageInternalUsers(

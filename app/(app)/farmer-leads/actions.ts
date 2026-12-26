@@ -139,6 +139,12 @@ async function sendPaidLeadReadyForDispatchEvent(
 
 export async function createFarmerLeadAction(formData: FormData) {
   const supabase = await createClient();
+  const profile = await requireModuleWriteAccess(
+    supabase,
+    "/farmer-leads/new",
+    "farmer-leads"
+  );
+
   const leadId = crypto.randomUUID();
   const payload = farmerLeadPayloadFromForm(formData, {
     includeOwnerFields: false,
@@ -167,12 +173,6 @@ export async function createFarmerLeadAction(formData: FormData) {
   if (validationError) {
     redirectWithError("/farmer-leads/new", validationError);
   }
-
-  const profile = await requireModuleWriteAccess(
-    supabase,
-    "/farmer-leads/new",
-    "farmer-leads"
-  );
 
   if (payload.payment_confirmed && !canConfirmPayment(profile)) {
     redirectWithError(
