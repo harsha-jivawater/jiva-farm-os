@@ -114,7 +114,7 @@ async function pilotsWithReportsForReview(
   const { data, error } = await readAllRows(supabase
     .from("visit_reports")
     .select("pilot_id")
-    .is("deleted_at", null)
+    .is("superseded_by", null).is("deleted_at", null)
     .eq("report_status", "Submitted")
     .not("pilot_id", "is", null)
     .order("id", { ascending: true }));

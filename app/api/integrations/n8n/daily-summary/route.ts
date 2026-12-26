@@ -220,7 +220,7 @@ export async function GET(request: NextRequest) {
   const { data: reports } = await supabase
     .from("visit_reports")
     .select("report_status")
-    .is("deleted_at", null)
+    .is("superseded_by", null).is("deleted_at", null)
     .limit(SOURCE_LIMIT);
   const reportsNeedingReview = (reports ?? []).filter((report) =>
     ["Submitted", "Final Report Submitted", "Awaiting Review"].includes(

@@ -364,7 +364,7 @@ export async function GET(request: Request) {
           .from("visit_reports")
           .select("pilot_id")
           .in("pilot_id", pilotIds)
-          .is("deleted_at", null)
+          .is("superseded_by", null).is("deleted_at", null)
       : Promise.resolve({ data: [] })
   ]);
 

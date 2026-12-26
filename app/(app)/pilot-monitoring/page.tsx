@@ -412,7 +412,7 @@ export default async function PilotMonitoringPage() {
           .from("visit_reports")
           .select(reportSelectColumns)
           .in("pilot_id", Array.from(visiblePilotIds))
-          .is("deleted_at", null)
+          .is("superseded_by", null).is("deleted_at", null)
           .order("report_date", { ascending: false })
           .order("id", { ascending: true }))
       ),

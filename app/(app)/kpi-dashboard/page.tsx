@@ -610,7 +610,7 @@ async function countResearchAssistantKpis(
     .from("visit_reports")
     .select("id", { count: "exact", head: true })
     .eq("submitted_by_user_id", currentUser.id)
-    .is("deleted_at", null)
+    .is("superseded_by", null).is("deleted_at", null)
     .gte("report_date", filters.startDate)
     .lte("report_date", filters.endDate);
 

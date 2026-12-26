@@ -125,7 +125,7 @@ export default async function InternalUsersPage({
     supabase
       .from("visit_reports")
       .select("submitted_by_user_id, reviewed_by_user_id")
-      .is("deleted_at", null),
+      .is("superseded_by", null).is("deleted_at", null),
     supabase
       .from("followups")
       .select("created_by_user_id, followup_owner_user_id")

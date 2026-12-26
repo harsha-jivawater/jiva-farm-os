@@ -68,7 +68,7 @@ export default async function EditPilotVisitPage({
       .from("visit_reports")
       .select("*")
       .eq("pilot_id", id)
-      .is("deleted_at", null)
+      .is("superseded_by", null).is("deleted_at", null)
       .order("report_date", { ascending: false })
   ]);
 

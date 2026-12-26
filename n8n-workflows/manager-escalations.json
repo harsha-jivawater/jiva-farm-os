@@ -1,0 +1,126 @@
+{
+  "name": "Farm OS manager escalations",
+  "active": false,
+  "settings": {
+    "timezone": "Asia/Kolkata"
+  },
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "days",
+              "triggerAtHour": 8,
+              "triggerAtMinute": 0
+            }
+          ]
+        }
+      },
+      "id": "0ba9d197-98ce-4ed6-a07b-2ef93d5af9a4",
+      "name": "scheduleTrigger",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        -620,
+        320
+      ],
+      "notesInFlow": true
+    },
+    {
+      "parameters": {
+        "url": "https://www.jivawater.org/api/integrations/n8n/manager-escalations",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-Jiva-Manager-Secret",
+              "value": "REPLACE_WITH_MANAGER_DIGEST_SECRET"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "id": "8b171573-a5f8-4d4c-b50f-323df21c1027",
+      "name": "httpRequest",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        -300,
+        220
+      ],
+      "notesInFlow": true
+    },
+    {
+      "parameters": {
+        "jsCode": "const input = $input.first().json;\nif (!Array.isArray(input.messages)) throw new Error('Missing escalations');\nreturn input.messages.map(json => ({json}));"
+      },
+      "id": "3437de0a-605e-442c-840f-94b5d19d0c7f",
+      "name": "code",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        40,
+        220
+      ],
+      "notesInFlow": true
+    },
+    {
+      "parameters": {
+        "fromEmail": "REPLACE_WITH_FROM_EMAIL",
+        "toEmail": "={{ $json.recipient }}",
+        "subject": "={{ $json.subject }}",
+        "emailFormat": "text",
+        "text": "={{ $json.text }}",
+        "options": {}
+      },
+      "id": "3a93b187-24ad-49a1-99fa-d99a7a695a45",
+      "name": "emailSend",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [
+        380,
+        220
+      ],
+      "disabled": true,
+      "notesInFlow": true
+    }
+  ],
+  "connections": {
+    "scheduleTrigger": {
+      "main": [
+        [
+          {
+            "node": "httpRequest",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "httpRequest": {
+      "main": [
+        [
+          {
+            "node": "code",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "code": {
+      "main": [
+        [
+          {
+            "node": "emailSend",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  }
+}

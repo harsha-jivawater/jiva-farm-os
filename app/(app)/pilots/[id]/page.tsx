@@ -402,7 +402,7 @@ async function PilotDetails({ pilot, query, currentUser, supabase }: {
       .order("visit_date", { ascending: true }),
     supabase
       .from("visit_reports")
-      .select("id, visit_report_code, report_title, report_type, report_date, report_status, report_summary, report_link, submitted_by_user_id, reviewed_by_user_id, planned_pilot_visit_id, created_at")
+      .select("id, superseded_by, visit_report_code, report_title, report_type, report_date, report_status, report_summary, report_link, submitted_by_user_id, reviewed_by_user_id, planned_pilot_visit_id, created_at")
       .eq("pilot_id", pilot.id)
       .is("deleted_at", null)
       .order("report_date", { ascending: false })
@@ -437,7 +437,8 @@ async function PilotDetails({ pilot, query, currentUser, supabase }: {
   const linkedFarmerLead = farmerLead as LinkedFarmerLead | null;
   const plannedVisitsList = (plannedVisits ?? []) as PlannedPilotVisit[];
   const visitsList = (visits ?? []) as PilotVisit[];
-  const reportsList = reports ?? [];
+  const reportsList = (reports ?? []).filter(row => !row.superseded_by);
+  const history = (reports ?? []).filter(row => row.superseded_by);
   const unlinkedMonitoringReports = reportsList.filter(
     (report) =>
       report.report_type === "Pilot Monitoring Visit Report" &&
@@ -1421,6 +1422,14 @@ async function PilotDetails({ pilot, query, currentUser, supabase }: {
       </SectionCard>
 
       <SectionCard id="add-visit-report" title="Visit Reports">
+        {history.length > 0 && <details className="m-4 rounded border p-3 text-sm">
+          <summary className="cursor-pointer font-semibold">Earlier report versions ({history.length})</summary>
+          <p className="py-2">These versions retain the original observations and attachments. Only the current version counts toward review.</p>
+          {history.map(row => <div key={row.id} className="flex gap-4 py-1">
+            <Link className="underline" href={`/pilots/${pilot.id}/reports/${row.id}`}>{row.visit_report_code}</Link>
+            <Link className="underline" href={`/pilots/${pilot.id}/reports/${row.superseded_by}`}>Current version</Link>
+          </div>)}
+        </details>}
         {reviewFinalReport && finalReport && (
           <Link
             className="m-4 inline-block text-sm font-semibold text-brand-700 underline"
