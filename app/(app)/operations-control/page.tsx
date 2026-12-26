@@ -1,3 +1,6 @@
+import { readAllRows } from "@/lib/supabase/read-all-rows";
+import { NumberedPagination } from "@/components/pagination/numbered-pagination";
+import { getPageNumber } from "@/lib/pagination";
 import Link from "next/link";
 import {
   Activity,
@@ -214,11 +217,12 @@ function userLabel(userMap: Map<string, UserRow>, userId: string | null) {
 }
 
 function ownerCounts(items: WorkItemRow[], userMap: Map<string, UserRow>) {
-  const counts = new Map<string, { label: string; overdue: number; total: number }>();
+  const counts = new Map<string, { key: string; label: string; overdue: number; total: number }>();
 
   for (const item of items) {
     const key = item.assignee_user_id ?? "unassigned";
     const current = counts.get(key) ?? {
+      key,
       label: userLabel(userMap, item.assignee_user_id),
       overdue: 0,
       total: 0
@@ -234,7 +238,7 @@ function ownerCounts(items: WorkItemRow[], userMap: Map<string, UserRow>) {
 
   return Array.from(counts.values())
     .sort((left, right) => right.overdue - left.overdue || right.total - left.total)
-    .slice(0, 8);
+    ;
 }
 
 function MetricCard({
@@ -297,7 +301,10 @@ function BottleneckCard({
   );
 }
 
-export default async function OperationsControlPage() {
+export default async function OperationsControlPage({ searchParams }: {searchParams: Promise<Record<string,string|string[]|undefined>>}) {
+  const params = await searchParams;
+  const view = typeof params.view === "string" ? params.view : "all";
+  const page = getPageNumber(params.page);
   const today = todayDate();
   const supabase = await createClient();
   const currentUser = await getCurrentInternalUser(supabase, "/operations-control");
@@ -310,10 +317,6 @@ export default async function OperationsControlPage() {
 
   const [
     workItemsResult,
-    overdueWorkResult,
-    dueTodayWorkResult,
-    unassignedWorkResult,
-    salesWorkResult,
     usersResult,
     dealerPaymentPendingResult,
     dealerDispatchReadyResult,
@@ -325,33 +328,13 @@ export default async function OperationsControlPage() {
     importBatchesResult,
     marketingReviewResult
   ] = await Promise.all([
-    supabase
+    readAllRows(supabase
       .from("work_items")
-      .select(WORK_ITEM_COLUMNS, { count: "exact" })
+      .select(WORK_ITEM_COLUMNS)
       .eq("status", "Open")
       .order("due_at", { ascending: true, nullsFirst: false })
       .order("created_at", { ascending: false })
-      .limit(500),
-    supabase
-      .from("work_items")
-      .select("id", { count: "exact", head: true })
-      .eq("status", "Open")
-      .lt("due_at", today),
-    supabase
-      .from("work_items")
-      .select("id", { count: "exact", head: true })
-      .eq("status", "Open")
-      .eq("due_at", today),
-    supabase
-      .from("work_items")
-      .select("id", { count: "exact", head: true })
-      .eq("status", "Open")
-      .is("assignee_user_id", null),
-    supabase
-      .from("work_items")
-      .select("id", { count: "exact", head: true })
-      .eq("status", "Open")
-      .eq("category", "sales"),
+      .order("id")),
     supabase
       .from("users")
       .select("id, full_name, role, secondary_role")
@@ -396,7 +379,7 @@ export default async function OperationsControlPage() {
       .from("visit_reports")
       .select("id", { count: "exact", head: true })
       .eq("report_status", "Submitted")
-      .is("deleted_at", null),
+      .is("superseded_by", null).is("deleted_at", null),
     supabase
       .from("farmer_lead_import_rows")
       .select("id", { count: "exact", head: true })
@@ -432,20 +415,26 @@ export default async function OperationsControlPage() {
   const users = (usersResult.data ?? []) as UserRow[];
   const userMap = new Map(users.map((user) => [user.id, user]));
   const importBatches = (importBatchesResult.data ?? []) as ImportBatchRow[];
-  const visibleWorkItemCount = workItemsResult.count ?? workItems.length;
-  const immediateItems = workItems
-    .filter((item) => !item.due_at || item.due_at <= today || !item.assignee_user_id)
-    .slice(0, 12);
+  const visibleWorkItemCount = workItems.length;
+  const matching = workItems.filter(item => {
+    if (params.owner && (item.assignee_user_id ?? "unassigned") !== params.owner) return false;
+    if (view === "overdue") return item.due_at && item.due_at < today;
+    if (view === "today") return item.due_at === today;
+    if (view === "unassigned") return !item.assignee_user_id;
+    if (view === "sales") return item.category === "sales";
+    if (view === "aging") return item.due_at && (dateDiffDays(item.due_at, today) ?? 0) >= 14;
+    return true;
+  });
+  const immediateItems = matching.slice((page - 1) * 25, page * 25);
   const ownerRows = ownerCounts(workItems, userMap);
 
   const openWork = workItemsResult.error ? null : visibleWorkItemCount;
-  const overdueWork = countOrNull(overdueWorkResult, "operations overdue work");
-  const dueTodayWork = countOrNull(dueTodayWorkResult, "operations due today work");
-  const unassignedWork = countOrNull(
-    unassignedWorkResult,
-    "operations unassigned work"
-  );
-  const salesWork = countOrNull(salesWorkResult, "operations sales work");
+  const countMatching = (test: (item: WorkItemRow) => boolean) =>
+    workItemsResult.error ? null : workItems.filter(test).length;
+  const overdueWork = countMatching(item => Boolean(item.due_at && item.due_at < today));
+  const dueTodayWork = countMatching(item => item.due_at === today);
+  const unassignedWork = countMatching(item => !item.assignee_user_id);
+  const salesWork = countMatching(item => item.category === "sales");
   const dealerPaymentPending = countOrNull(
     dealerPaymentPendingResult,
     "operations dealer payment pending"
@@ -493,14 +482,14 @@ export default async function OperationsControlPage() {
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <MetricCard
           helper="All visible open actions across Sales, Dispatch, and Pilots."
-          href="/my-pending-work"
+          href="/operations-control?view=all#queue"
           icon={Activity}
           label="Open work"
           value={openWork}
         />
         <MetricCard
           helper="Open actions with due dates before today."
-          href="/my-pending-work"
+          href="/operations-control?view=overdue#queue"
           icon={AlertTriangle}
           label="Overdue"
           tone={overdueWork && overdueWork > 0 ? "danger" : "success"}
@@ -508,7 +497,7 @@ export default async function OperationsControlPage() {
         />
         <MetricCard
           helper="Open actions due today."
-          href="/my-pending-work"
+          href="/operations-control?view=today#queue"
           icon={CalendarClock}
           label="Due today"
           tone={dueTodayWork && dueTodayWork > 0 ? "warning" : "neutral"}
@@ -516,7 +505,7 @@ export default async function OperationsControlPage() {
         />
         <MetricCard
           helper="Open actions without a named assignee."
-          href="/my-pending-work"
+          href="/operations-control?view=unassigned#queue"
           icon={UserRound}
           label="Unassigned"
           tone={unassignedWork && unassignedWork > 0 ? "warning" : "success"}
@@ -527,7 +516,7 @@ export default async function OperationsControlPage() {
       <div className="mt-6 grid gap-4 md:grid-cols-2 xl:grid-cols-4">
         <BottleneckCard
           helper="Open sales handoffs and follow-ups"
-          href="/my-pending-work?workSection=sales"
+          href="/operations-control?view=sales#queue"
           icon={ClipboardList}
           label="Sales actions"
           owner="Sales"
@@ -595,20 +584,21 @@ export default async function OperationsControlPage() {
         />
       </div>
 
-      <div className="mt-6 grid gap-6 xl:grid-cols-[minmax(0,1.6fr)_minmax(22rem,0.8fr)]">
+      <div id="queue" className="mt-6 grid gap-6 xl:grid-cols-[minmax(0,1.6fr)_minmax(22rem,0.8fr)]">
         <div className="rounded-lg border border-slate-200 bg-white shadow-sm">
           <div className="flex items-center justify-between gap-3 border-b border-slate-200 px-4 py-3">
             <div>
               <h2 className="text-base font-semibold text-slate-950">
-                Needs attention
+                Exception queue · {workItemsResult.error ? "Unavailable" : matching.length}
               </h2>
               <p className="mt-1 text-sm text-slate-500">
-                Overdue, due today, unassigned, or otherwise open handoffs.
+                <Link href="/operations-control?view=aging#queue" className="underline">14+ days overdue</Link>
+                {canViewModule(currentUser, "data-quality") && <Link href="/data-quality" className="ml-3 underline">Stock and report discrepancies</Link>}
               </p>
             </div>
             <Link
               className="inline-flex items-center gap-1 text-sm font-semibold text-brand-700 hover:underline"
-              href="/my-pending-work"
+              href="/operations-control#queue"
             >
               View all
               <ArrowRight className="h-4 w-4" aria-hidden="true" />
@@ -660,10 +650,11 @@ export default async function OperationsControlPage() {
               })
             ) : (
               <div className="px-4 py-10 text-center text-sm text-slate-500">
-                No immediate handoffs need attention.
+                {workItemsResult.error ? "Queue unavailable. Please retry." : "No matching actions on this page."}
               </div>
             )}
           </div>
+          <NumberedPagination basePath="/operations-control" label="actions" page={page} pageSize={25} totalCount={matching.length} searchParams={params} />
         </div>
 
         <div className="space-y-6">
@@ -679,7 +670,7 @@ export default async function OperationsControlPage() {
             <div className="divide-y divide-slate-200">
               {ownerRows.length ? (
                 ownerRows.map((row) => (
-                  <div className="px-4 py-3" key={row.label}>
+                  <Link className="block px-4 py-3 hover:bg-slate-50" key={row.key} href={`/operations-control?owner=${row.key}#queue`}>
                     <div className="flex items-center justify-between gap-3">
                       <p className="text-sm font-semibold text-slate-950">
                         {row.label}
@@ -691,11 +682,11 @@ export default async function OperationsControlPage() {
                     <p className="mt-1 text-xs text-slate-500">
                       {row.overdue} overdue
                     </p>
-                  </div>
+                  </Link>
                 ))
               ) : (
                 <div className="px-4 py-8 text-center text-sm text-slate-500">
-                  No owner workload is currently visible.
+                  {workItemsResult.error || usersResult.error ? "Owner workload unavailable." : "No owner workload is currently visible."}
                 </div>
               )}
             </div>

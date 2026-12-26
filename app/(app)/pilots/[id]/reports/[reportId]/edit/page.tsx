@@ -59,7 +59,7 @@ export default async function EditVisitReportPage({
       .select("*")
       .eq("id", reportId)
       .eq("pilot_id", id)
-      .is("deleted_at", null)
+      .is("superseded_by", null).is("deleted_at", null)
       .single(),
     supabase
       .from("users")

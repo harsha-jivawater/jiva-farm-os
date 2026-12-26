@@ -2377,6 +2377,7 @@ export type Database = {
       visit_reports: {
         Row: {
           id: string;
+          superseded_by: string | null;
           visit_report_code: string;
           report_date: string;
           report_type: string;

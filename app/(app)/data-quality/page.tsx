@@ -465,7 +465,7 @@ export default async function DataQualityPage() {
     readAllRows(supabase.from("devices").select("id").is("deleted_at", null)
       .eq("current_holder_type", "Warehouse").order("id")),
     readAllRows(supabase.from("visit_reports").select("pilot_id, planned_pilot_visit_id, report_type, report_status")
-      .is("deleted_at", null).order("id")),
+      .is("superseded_by", null).is("deleted_at", null).order("id")),
     readAllRows(supabase.from("users").select("id, full_name").order("id"))
   ]);
 
