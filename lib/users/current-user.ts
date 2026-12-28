@@ -77,7 +77,16 @@ const getProfileByEmail = cache(async (normalizedEmail: string) => {
 
 const getAuthenticatedUser = cache(async () => {
   const supabase = await createClient();
-  return timeAsync("current user auth lookup", () => supabase.auth.getUser());
+  const lookup = () => timeAsync("current user auth lookup", () => supabase.auth.getUser());
+  const first = await lookup();
+  if (first.error?.name !== "AuthRetryableFetchError") return first;
+  // Retry only the identity read, never replay the form submission.
+  await new Promise(resolve => setTimeout(resolve, 300));
+  const second = await lookup();
+  if (second.error?.name === "AuthRetryableFetchError") {
+    throw new Error("Sign-in service temporarily unavailable. Please retry.");
+  }
+  return second;
 });
 
 export async function getCurrentInternalUser(
