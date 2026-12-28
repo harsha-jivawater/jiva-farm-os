@@ -84,3 +84,37 @@ jobs:
           name: playwright-failure-${{ github.run_id }}
           path: test-results/
           retention-days: 7
+
+  endurance:
+    name: Isolated staging endurance
+    if: github.event_name == 'pull_request' && github.head_ref == 'codex/availability100'
+    runs-on: ubuntu-latest
+    timeout-minutes: 100
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7.0.1
+      - name: Set up Node.js
+        uses: actions/setup-node@v7.0.0
+        with:
+          cache: npm
+          node-version: 24
+      - name: Set up Supabase CLI
+        uses: supabase/setup-cli@v3.0.0
+        with:
+          version: 2.109.1
+      - name: Install locked dependencies
+        run: npm ci
+
+      - name: Stage representative data and exercise token renewal
+        run: |
+          sed -i 's/^jwt_expiry = 3600/jwt_expiry = 900/' supabase/config.toml
+          supabase start --exclude studio,imgproxy,edge-runtime,realtime,logflare,vector,mailpit,supavisor
+          docker exec -i supabase_db_jiva-farm-os psql -U postgres -v ON_ERROR_STOP=1 -1 -f - <scripts/staging.sql
+          npx playwright install --with-deps chromium
+          eval "$(supabase status -o env | grep -E '^(API_URL|ANON_KEY|SERVICE_ROLE_KEY)=')"
+          export NEXT_PUBLIC_SUPABASE_URL="$API_URL" NEXT_PUBLIC_SUPABASE_ANON_KEY="$ANON_KEY"
+          npm run build
+          node node_modules/next/dist/bin/next start -H 127.0.0.1 -p 3187 > /tmp/server.log 2>&1 &
+          sleep 5
+          SERVICE_ROLE_KEY="$SERVICE_ROLE_KEY" node scripts/stage.mjs
+          ! grep -q 'statement timeout' /tmp/server.log || exit 1

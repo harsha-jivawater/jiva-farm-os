@@ -6,41 +6,6 @@ import {
   requireSupabaseEnv
 } from "@/lib/supabase/env";
 
-const sessionRefreshTimeoutMs = 4_000;
-
-class SessionRefreshTimeoutError extends Error {
-  constructor() {
-    super(
-      `Supabase session refresh exceeded ${sessionRefreshTimeoutMs}ms in middleware.`
-    );
-    this.name = "SessionRefreshTimeoutError";
-  }
-}
-
-async function refreshSessionWithTimeout(
-  supabase: ReturnType<typeof createServerClient<Database>>
-) {
-  let timeout: ReturnType<typeof setTimeout> | undefined;
-
-  try {
-    await Promise.race([
-      supabase.auth.getClaims(),
-      new Promise<never>((_, reject) => {
-        timeout = setTimeout(
-          () => reject(new SessionRefreshTimeoutError()),
-          sessionRefreshTimeoutMs
-        );
-      })
-    ]);
-  } catch (error) {
-    console.warn("[Supabase middleware] Session refresh skipped.", error);
-  } finally {
-    if (timeout) {
-      clearTimeout(timeout);
-    }
-  }
-}
-
 export async function updateSession(request: NextRequest) {
   if (!isSupabaseConfigured()) {
     return NextResponse.next({ request });
@@ -49,6 +14,14 @@ export async function updateSession(request: NextRequest) {
   const { url, anonKey } = requireSupabaseEnv();
   let response = NextResponse.next({ request });
   const supabase = createServerClient<Database>(url, anonKey, {
+    global: {
+      // Cancel the actual auth request so it cannot rotate cookies after return.
+      fetch: (input, init) => {
+        const timeout = AbortSignal.timeout(8000);
+        const signal = init?.signal ? AbortSignal.any([init.signal, timeout]) : timeout;
+        return fetch(input, { ...init, signal });
+      }
+    },
     cookies: {
       getAll() {
         return request.cookies.getAll();
@@ -69,7 +42,14 @@ export async function updateSession(request: NextRequest) {
   });
 
   // Refresh before Server Components run so they all receive one valid session.
-  await refreshSessionWithTimeout(supabase);
+  try {
+    const { error } = await supabase.auth.getClaims();
+    if (error && error.name === "AuthRetryableFetchError") {
+      console.warn("[auth] Temporary refresh failure");
+    }
+  } catch {
+    console.warn("[auth] Session refresh unavailable");
+  }
 
   return response;
 }
