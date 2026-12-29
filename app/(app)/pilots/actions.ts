@@ -1899,7 +1899,7 @@ export async function createVisitReportAction(
   const savedReportPath = `${errorPath}/reports/${data.id}?saved=1`;
   if (data.created === false) {
     revalidatePilot(pilotId);
-    redirect(savedReportPath);
+    redirect(data.id === reportId ? savedReportPath : `${errorPath}/reports/${data.id}?saved=existing`);
   }
 
   await updatePilotFromReport(supabase, pilotId, payload, formData);

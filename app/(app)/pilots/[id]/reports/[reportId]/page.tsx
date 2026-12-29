@@ -139,6 +139,12 @@ export default async function VisitReportPage({ params, searchParams }: VisitRep
       />
 
       {reportRow.superseded_by && <Link className="block p-3 text-amber-800 underline" href={`/pilots/${id}/reports/${reportRow.superseded_by}`}>Earlier version · Open current report</Link>}
+      {saved === "existing" && (
+        <p role="alert" className="mb-4 rounded-lg bg-amber-50 p-3 text-sm text-amber-900">
+          This visit already has a report. Your latest submission did not replace it.
+          Check the observations and attachments below before editing.
+        </p>
+      )}
       {saved === "1" && (
         <p role="status" className="mb-4 rounded-lg bg-green-50 p-3 text-sm font-medium text-green-800">
           Visit report saved successfully.
