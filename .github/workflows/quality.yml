@@ -74,6 +74,11 @@ jobs:
           done
       - name: Install test browser
         run: npx playwright install --with-deps chromium
+      - name: Concurrent transactions on disposable staging
+        run: |
+          docker exec -i supabase_db_jiva-farm-os psql -U postgres -v ON_ERROR_STOP=1 -1 -f - <scripts/staging.sql
+          eval "$(supabase status -o env | grep -E '^(API_URL|ANON_KEY|SERVICE_ROLE_KEY)=')"
+          API_URL="$API_URL" ANON_KEY="$ANON_KEY" SERVICE_ROLE_KEY="$SERVICE_ROLE_KEY" node scripts/concurrent.mjs
       - name: Test application boundaries
         run: npm run test:e2e
       - if: failure()
