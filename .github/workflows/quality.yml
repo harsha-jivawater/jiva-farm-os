@@ -78,7 +78,8 @@ jobs:
         run: |
           docker exec -i supabase_db_jiva-farm-os psql -U postgres -v ON_ERROR_STOP=1 -1 -f - <scripts/staging.sql
           eval "$(supabase status -o env | grep -E '^(API_URL|ANON_KEY|SERVICE_ROLE_KEY)=')"
-          API_URL="$API_URL" ANON_KEY="$ANON_KEY" SERVICE_ROLE_KEY="$SERVICE_ROLE_KEY" node scripts/concurrent.mjs
+          docker exec supabase_db_jiva-farm-os psql -U postgres -c "analyze;"
+          API_URL="$API_URL" ANON_KEY="$ANON_KEY" SERVICE_ROLE_KEY="$SERVICE_ROLE_KEY" node scripts/concurrent.mjs || { docker logs supabase_db_jiva-farm-os 2>&1 | grep -E "CONTEXT:|PL/pgSQL function" | tail -20; exit 1; }
       - name: Test application boundaries
         run: npm run test:e2e
       - if: failure()

@@ -6,8 +6,9 @@ assert.equal(url,'http://127.0.0.1:54321')
 assert.equal(process.env.GITHUB_ACTIONS,'true')
 const admin=createClient(url,process.env.SERVICE_ROLE_KEY)
 async function ok(query){
+ const caller=new Error()
  const {error,data}=await query
- if(error)throw error
+ if(error){console.error(caller.stack);throw error}
  return data
 }
 async function login(role){
@@ -34,6 +35,7 @@ async function upload(v,i){
  report_type:'Pilot Monitoring Visit Report',report_status:'Submitted',submitted_by_user_id:v.id,report_title:'QA',report_summary:'QA '+i,
  issue_observed:false,approved_for_partner_sharing:false,report_link:'storage://app-uploads/'+path,parameter_observations:{}}
 }
+console.log('Assignments ready')
 const payloads=await Promise.all(visits.map(upload))
 const save=(i,p=payloads[i])=>ok(visits[i].client.rpc('save_pilot_visit_report',{p_report:p,p_new_visit_type:'Monitoring Visit'}))
 const competing={...payloads[0],id:randomUUID(),report_summary:'competing'}
@@ -41,11 +43,12 @@ const devices=await ok(admin.from('devices').insert([1,2,3,4].map(i=>({serial_nu
 const farmer=await ok(admin.from('farmer_leads').select('id').limit(1).single())
 const dealers=await ok(admin.from('dealers').select('id').limit(2))
 async function dispatch(n){
- const d=devices[n%4],who=staff[2+n%2],dealer=n%4>=2
+ const d=devices[n%4],who=staff[2+(n>=4?1:n%2)],dealer=n%4>=2
  return who.client.from('dispatches').insert({device_id:d.id,serial_number_snapshot:d.serial_number,product_model:'Vipasa',created_by_user_id:who.id,
  dispatch_type:dealer?'Dealer Stock Dispatch':'Farmer Sale Dispatch',destination_type:dealer?'Dealer':'Farmer',destination_name_snapshot:'QA',
  destination_farmer_lead_id:dealer?null:farmer.id,destination_dealer_id:dealer?dealers[n%2].id:null}).select('id').single()
 }
+console.log('Uploads ready')
 const [reports,orders]=await Promise.all([
  Promise.all([...visits.map((_,i)=>save(i)),save(0,competing),save(1)]),
  Promise.all([0,1,2,3,4,6].map(dispatch))])
